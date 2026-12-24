@@ -20,8 +20,6 @@ export interface MatchedContextFile {
   readonly path: string
   /** Path strictly relative to the configured context directory (`/`-separated). */
   readonly subpath: string
-  /** Human-friendly display path (workspace-relative when inside `cwd`, else `subpath`). */
-  readonly displayPath: string
   /** Chip label: basename when unique among matched files, else `subpath`. */
   readonly label: string
   /** Canonical DSH `@file` mention string (`@path` or `@"path with spaces"`). */
@@ -516,7 +514,6 @@ export function extractContextFiles(params: {
   const collected: {
     readonly path: string
     readonly subpath: string
-    readonly displayPath: string
     readonly basename: string
     readonly mention: string
   }[] = []
@@ -543,13 +540,11 @@ export function extractContextFiles(params: {
     const mention = formatFileMentionPath(canonicalPath)
     if (mention === undefined) continue
 
-    const underCwd = absoluteCwd !== undefined ? relativeSegmentsUnder(absoluteCwd, effectiveFile) : undefined
     const subpath = underDir.join('/')
-    const displayPath = underCwd !== undefined ? underCwd.join('/') : subpath
     const basename = underDir.at(-1)!
 
     seen.add(key)
-    collected.push({ path: canonicalPath, subpath, displayPath, basename, mention })
+    collected.push({ path: canonicalPath, subpath, basename, mention })
   }
 
   const basenameCounts = new Map<string, number>()
@@ -560,7 +555,6 @@ export function extractContextFiles(params: {
   return collected.map(item => ({
     path: item.path,
     subpath: item.subpath,
-    displayPath: item.displayPath,
     label: (basenameCounts.get(item.basename) ?? 0) > 1 ? item.subpath : item.basename,
     mention: item.mention,
   }))

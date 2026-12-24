@@ -192,7 +192,7 @@ function createMockClient(options: {
     archivedSessionIds: [] as string[],
   }
 
-  const sessionsListState = {
+  const sessionsListState: { byId: Record<string, NarrowSummary> } = {
     byId: {
       's-source': {
         id: 's-source',
@@ -299,6 +299,7 @@ function createMockClient(options: {
     archivedSessions,
     notices,
     workspacesState,
+    sessionsListState,
     t,
     setLocale(next: string) { activeLocale = next },
     getFocused: () => focused,
@@ -359,6 +360,7 @@ test('reply action hides without context links, branches with preset fallback, a
           sessionId: 's-source',
           messageId: 'm-1',
           useChat: (sel: (s: unknown) => unknown) => sel(chat),
+          useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
           useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
           useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
           useAccess: () => true,
@@ -409,6 +411,27 @@ test('reply action hides without context links, branches with preset fallback, a
     assert.deepEqual(plain(client.openedSessions), ['s-new'])
     assert.deepEqual(plain(client.archivedSessions), ['s-source'])
     assert.equal(client.getFocused(), 1)
+
+    // projectionValues.workingDirectory takes precedence over cwd (e.g. Git worktrees).
+    client.sessionsListState.byId['s-source'] = {
+      id: 's-source',
+      cwd: '/repo',
+      projectionValues: { agentPreset: 'coder', workingDirectory: '/worktree-a' },
+    }
+    client.addedRefs.length = 0
+    await renderReply('Updated [README](tasks/2026-12-24-demo/README.md).')
+    const worktreeBtn = container.querySelector<HTMLButtonElement>('[data-dsh-fbcs-trigger]')!
+    assert.ok(worktreeBtn)
+    await act(async () => {
+      worktreeBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    })
+    assert.deepEqual(plain(client.addedRefs), [{
+      source: 'reference',
+      ref: '@/worktree-a/tasks/2026-12-24-demo/README.md',
+      label: 'README.md',
+      appearance: 'file',
+      clipboardText: '@/worktree-a/tasks/2026-12-24-demo/README.md',
+    }])
 
     await act(async () => { root!.unmount() })
     root = undefined
@@ -513,7 +536,13 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
       resetOpeningBtn.dispatchEvent(new window.Event('pointerdown', { bubbles: true, cancelable: true }))
       resetOpeningBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
     })
+    assert.notEqual(document.activeElement, openingTextarea)
     assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'openingTemplate' })
+    const callsAfterReset = fakeForm.calls.length
+    await act(async () => {
+      openingTextarea.dispatchEvent(new window.Event('blur', { bubbles: true }))
+    })
+    assert.equal(fakeForm.calls.length, callsAfterReset)
 
     await act(async () => { root!.unmount() })
     root = undefined

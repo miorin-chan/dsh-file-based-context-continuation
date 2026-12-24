@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { ChatConversationViewNode, ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -40,7 +40,7 @@ import {
   extractContextFiles,
   type MatchedContextFile,
 } from '../lib/links.js'
-import { createBranchFromContextFilesAction, shouldArchiveOnClick } from './branch.js'
+import { createBranchFromContextFilesAction, sessionWorkingDirectory, shouldArchiveOnClick } from './branch.js'
 import { labels, namespace } from './locales.js'
 import { ContextSwitchSettings } from './settings.js'
 
@@ -172,10 +172,10 @@ function formatTooltipFiles(files: readonly MatchedContextFile[]): string {
 }
 
 interface ActionInjected {
-  readonly subscribeConfig: (listener: () => void) => () => void
-  readonly getConfig: () => ConfigMirrorSnapshot
-  readonly subscribeSessions: (listener: () => void) => () => void
-  readonly getSessions: () => SessionListState
+  readonly configStore: {
+    readonly subscribe: (listener: () => void) => () => void
+    readonly getSnapshot: () => ConfigMirrorSnapshot
+  }
   readonly branch: ReturnType<typeof createBranchFromContextFilesAction>
 }
 
@@ -252,51 +252,19 @@ function BranchButton({
   )
 }
 
-function WorkspaceBranchSeat(props: {
+function WorkspaceCreateGate(props: {
   readonly workspaceId: WorkspaceId
   readonly useWorkspaceAccess: ActionProps['useWorkspaceAccess']
-  readonly sessionId: SessionId
-  readonly files: readonly MatchedContextFile[]
-  readonly config: ConfigMirrorSnapshot
-  readonly canArchive: boolean
-  readonly branch: ActionInjected['branch']
-  readonly t: ActionProps['t']
+  readonly children: ReactNode
 }): ReactNode {
-  const canCreate = props.useWorkspaceAccess(props.workspaceId, 'session/create')
-  if (!canCreate) return null
-  return (
-    <BranchButton
-      sessionId={props.sessionId}
-      files={props.files}
-      config={props.config}
-      canArchive={props.canArchive}
-      branch={props.branch}
-      t={props.t}
-    />
-  )
+  return props.useWorkspaceAccess(props.workspaceId, 'session/create') ? props.children : null
 }
 
-function GlobalBranchSeat(props: {
+function GlobalCreateGate(props: {
   readonly useAccess: ActionProps['useAccess']
-  readonly sessionId: SessionId
-  readonly files: readonly MatchedContextFile[]
-  readonly config: ConfigMirrorSnapshot
-  readonly canArchive: boolean
-  readonly branch: ActionInjected['branch']
-  readonly t: ActionProps['t']
+  readonly children: ReactNode
 }): ReactNode {
-  const canCreate = props.useAccess('session/create')
-  if (!canCreate) return null
-  return (
-    <BranchButton
-      sessionId={props.sessionId}
-      files={props.files}
-      config={props.config}
-      canArchive={props.canArchive}
-      branch={props.branch}
-      t={props.t}
-    />
-  )
+  return props.useAccess('session/create') ? props.children : null
 }
 
 function ContextBranchAction(props: ActionProps): ReactNode {
@@ -304,27 +272,24 @@ function ContextBranchAction(props: ActionProps): ReactNode {
     sessionId,
     messageId,
     useChat,
+    useSessions,
     useWorkspaces,
     useSession,
     useAccess,
     useWorkspaceAccess,
-    subscribeConfig,
-    getConfig,
-    subscribeSessions,
-    getSessions,
+    configStore,
     branch,
     t,
   } = props
   const cachedNodeKey = useRef<string | null>(null)
   const markdown = useChat(chat => assistantMarkdownOf(chat, messageId, cachedNodeKey))
-  const config = useSyncExternalStore(subscribeConfig, getConfig, getConfig)
-  const sessions = useSyncExternalStore(subscribeSessions, getSessions, getSessions)
+  const config = useSyncExternalStore(configStore.subscribe, configStore.getSnapshot, configStore.getSnapshot)
   const subagent = useSession(state => state.subagent)
   const workspace = useWorkspaces(state => state.items.find(item => item.sessionIds.includes(sessionId)))
   const archived = useWorkspaces(state => state.archivedSessionIds.includes(sessionId))
   const canArchive = useAccess('workspace/archiveSession') && !archived
+  const cwd = useSessions(list => sessionWorkingDirectory(list, sessionId, workspace?.path))
 
-  const cwd = sessions.byId[sessionId]?.cwd ?? workspace?.path
   const files = useMemo(
     () => extractContextFiles({ markdown, contextDir: config.contextDir, cwd }),
     [markdown, config.contextDir, cwd],
@@ -333,24 +298,8 @@ function ContextBranchAction(props: ActionProps): ReactNode {
   if (subagent !== null && subagent.address.mode !== 'continuable') return null
   if (files.length === 0) return null
 
-  if (workspace !== undefined) {
-    return (
-      <WorkspaceBranchSeat
-        workspaceId={workspace.workspaceId}
-        useWorkspaceAccess={useWorkspaceAccess}
-        sessionId={sessionId}
-        files={files}
-        config={config}
-        canArchive={canArchive}
-        branch={branch}
-        t={t}
-      />
-    )
-  }
-
-  return (
-    <GlobalBranchSeat
-      useAccess={useAccess}
+  const button = (
+    <BranchButton
       sessionId={sessionId}
       files={files}
       config={config}
@@ -358,6 +307,16 @@ function ContextBranchAction(props: ActionProps): ReactNode {
       branch={branch}
       t={t}
     />
+  )
+
+  return workspace !== undefined ? (
+    <WorkspaceCreateGate workspaceId={workspace.workspaceId} useWorkspaceAccess={useWorkspaceAccess}>
+      {button}
+    </WorkspaceCreateGate>
+  ) : (
+    <GlobalCreateGate useAccess={useAccess}>
+      {button}
+    </GlobalCreateGate>
   )
 }
 
@@ -392,11 +351,13 @@ export function apply(ctx: Context): void {
     for (const listener of configListeners) listener()
   }
 
-  const subscribeConfig = (listener: () => void): (() => void) => {
-    configListeners.add(listener)
-    return () => { configListeners.delete(listener) }
+  const configStore = {
+    subscribe(listener: () => void): (() => void) {
+      configListeners.add(listener)
+      return () => { configListeners.delete(listener) }
+    },
+    getSnapshot: (): ConfigMirrorSnapshot => currentConfig,
   }
-  const getConfig = (): ConfigMirrorSnapshot => currentConfig
 
   ctx.inject(['slots', 'locale', 'configForms'], (scope) => {
     const form = scope.configForms.get<ContextSwitchConfig>(ENTRY_ID)
@@ -430,13 +391,7 @@ export function apply(ctx: Context): void {
       id: ENTRY_ID,
       order: 32,
       locale: namespace,
-      inject: () => ({
-        subscribeConfig,
-        getConfig,
-        subscribeSessions: listener => ctx.sessions.list.subscribe(listener),
-        getSessions: () => ctx.sessions.list.getSnapshot(),
-        branch,
-      }),
+      inject: () => ({ configStore, branch }),
     }, ContextBranchAction))
     return () => {
       lifetime.abort()

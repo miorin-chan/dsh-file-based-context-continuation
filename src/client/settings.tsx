@@ -3,7 +3,7 @@
  * `@miorin/dsh-plugin-knobs-ui` and `@deepseek-ai/dsh-client-ui-primitives`.
  */
 
-import { useCallback, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   Button,
   IconContextInjectionOutlineMedium,
@@ -170,6 +170,140 @@ function ResetButton({
   )
 }
 
+function TextareaKnobRow({
+  icon,
+  title,
+  description,
+  hint,
+  effectiveValue,
+  resetValue,
+  overridden,
+  canEdit,
+  status,
+  writable,
+  tall = false,
+  dataAttr,
+  resetAriaLabel,
+  resetTooltip,
+  onSave,
+  t,
+}: {
+  readonly icon: ReactNode
+  readonly title: string
+  readonly description: string
+  readonly hint?: (draft: string) => string | undefined
+  readonly effectiveValue: string
+  readonly resetValue: string
+  readonly overridden: boolean
+  readonly canEdit: boolean
+  readonly status: 'loading' | 'ready' | 'unavailable'
+  readonly writable: boolean
+  readonly tall?: boolean
+  readonly dataAttr: 'data-dsh-fbcs-prompt-input' | 'data-dsh-fbcs-opening-input'
+  readonly resetAriaLabel: string
+  readonly resetTooltip: string
+  readonly onSave: (next: string | null) => Promise<boolean>
+  readonly t: SettingsProps['t']
+}): ReactNode {
+  const id = useId()
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const skipBlurRef = useRef(false)
+  const [draft, setDraft] = useState(effectiveValue)
+  const [focused, setFocused] = useState(false)
+
+  useEffect(() => {
+    if (!focused) setDraft(effectiveValue)
+  }, [effectiveValue, focused])
+
+  const save = useKnobSave<string | null>(onSave)
+  const busy = save.pending !== undefined || status === 'loading'
+  const feedbackKey = knobsFeedbackKey({
+    status,
+    writable,
+    saving: save.pending !== undefined,
+    failed: save.failed,
+  })
+  const hintText = hint?.(draft)
+
+  const commit = (): void => {
+    if (!canEdit || draft === effectiveValue) return
+    void save.commit(draft)
+  }
+
+  return (
+    <KnobItem>
+      <div className="dsh-fbcs-field-block" aria-busy={busy || undefined}>
+        <div className="dsh-fbcs-field-head">
+          <span className="knobs-icon" aria-hidden="true">{icon}</span>
+          <div className="knobs-copy">
+            <div className="knobs-title-line">
+              <label className="knobs-title" htmlFor={id}>{title}</label>
+              {busy && <StateDot state="ongoing" size={12} />}
+            </div>
+            <p id={`${id}-help`} className="knobs-desc">{description}</p>
+            {hintText !== undefined && <p className={KNOBS_PREVIEW_CLASS}>{hintText}</p>}
+          </div>
+          <div className="dsh-fbcs-field-action">
+            <ResetButton
+              ariaLabel={resetAriaLabel}
+              tooltip={resetTooltip}
+              disabled={!canEdit || (!overridden && draft === resetValue)}
+              onReset={() => {
+                setDraft(resetValue)
+                if (focused) {
+                  skipBlurRef.current = true
+                  textareaRef.current?.blur()
+                }
+                if (overridden) void save.commit(null)
+              }}
+            />
+          </div>
+        </div>
+        <div className="dsh-fbcs-textarea-wrap">
+          <textarea
+            ref={textareaRef}
+            id={id}
+            className={tall ? 'dsh-fbcs-textarea dsh-fbcs-textarea-tall' : 'dsh-fbcs-textarea'}
+            value={draft}
+            disabled={!canEdit}
+            {...{ [dataAttr]: '' }}
+            aria-describedby={`${id}-help${feedbackKey !== undefined ? ` ${id}-status` : ''}`}
+            onFocus={() => { setFocused(true) }}
+            onBlur={() => {
+              const skip = skipBlurRef.current
+              skipBlurRef.current = false
+              setFocused(false)
+              if (!skip) commit()
+            }}
+            onChange={(event) => {
+              setDraft(event.currentTarget.value)
+            }}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                event.preventDefault()
+                commit()
+              } else if (event.key === 'Escape') {
+                skipBlurRef.current = true
+                setDraft(effectiveValue)
+                event.currentTarget.blur()
+              }
+            }}
+          />
+        </div>
+        {feedbackKey !== undefined && (
+          <p
+            id={`${id}-status`}
+            className="knobs-feedback dsh-fbcs-field-feedback"
+            role={knobsFeedbackTone(feedbackKey)}
+          >
+            {t(feedbackKey)}
+          </p>
+        )}
+      </div>
+    </KnobItem>
+  )
+}
+
 function SettingsFormBody({ form, t }: {
   readonly form: ConfigForm<ContextSwitchConfig>
   readonly t: SettingsProps['t']
@@ -181,8 +315,8 @@ function SettingsFormBody({ form, t }: {
   const canEdit = status === 'ready' && writable
 
   const dirId = useId()
-  const promptId = useId()
-  const openingId = useId()
+  const dirInputRef = useRef<HTMLInputElement>(null)
+  const skipDirBlurRef = useRef(false)
 
   const configuredDir = typeof value?.contextDir === 'string' ? value.contextDir : DEFAULT_CONFIG.contextDir
   const configuredPrompt = typeof value?.promptTemplate === 'string' ? value.promptTemplate : DEFAULT_CONFIG.promptTemplate
@@ -199,12 +333,6 @@ function SettingsFormBody({ form, t }: {
   const [dirFocused, setDirFocused] = useState(false)
   const [dirError, setDirError] = useState<ContextDirError | null>(null)
 
-  const [promptDraft, setPromptDraft] = useState(configuredPrompt)
-  const [promptFocused, setPromptFocused] = useState(false)
-
-  const [openingDraft, setOpeningDraft] = useState(effectiveOpening)
-  const [openingFocused, setOpeningFocused] = useState(false)
-
   useEffect(() => {
     if (!dirFocused) {
       setDirDraft(configuredDir)
@@ -212,49 +340,16 @@ function SettingsFormBody({ form, t }: {
     }
   }, [configuredDir, dirFocused])
 
-  useEffect(() => {
-    if (!promptFocused) {
-      setPromptDraft(configuredPrompt)
-    }
-  }, [configuredPrompt, promptFocused])
-
-  useEffect(() => {
-    if (!openingFocused) {
-      setOpeningDraft(effectiveOpening)
-    }
-  }, [effectiveOpening, openingFocused])
-
   const saveDir = useKnobSave<string | null>(next =>
     next === null ? form.unset('contextDir') : form.set('contextDir', next),
   )
-  const savePrompt = useKnobSave<string | null>(next =>
-    next === null ? form.unset('promptTemplate') : form.set('promptTemplate', next),
-  )
-  const saveOpening = useKnobSave<string | null>(next =>
-    next === null ? form.unset('openingTemplate') : form.set('openingTemplate', next),
-  )
 
   const dirBusy = saveDir.pending !== undefined || status === 'loading'
-  const promptBusy = savePrompt.pending !== undefined || status === 'loading'
-  const openingBusy = saveOpening.pending !== undefined || status === 'loading'
-
   const dirFeedbackKey = knobsFeedbackKey({
     status,
     writable,
     saving: saveDir.pending !== undefined,
     failed: saveDir.failed,
-  })
-  const promptFeedbackKey = knobsFeedbackKey({
-    status,
-    writable,
-    saving: savePrompt.pending !== undefined,
-    failed: savePrompt.failed,
-  })
-  const openingFeedbackKey = knobsFeedbackKey({
-    status,
-    writable,
-    saving: saveOpening.pending !== undefined,
-    failed: saveOpening.failed,
   })
 
   const commitDir = (): void => {
@@ -268,18 +363,6 @@ function SettingsFormBody({ form, t }: {
     setDirDraft(check.normalized)
     if (check.normalized === configuredDir) return
     void saveDir.commit(check.normalized)
-  }
-
-  const commitPrompt = (): void => {
-    if (!canEdit || promptDraft === configuredPrompt) return
-    void savePrompt.commit(promptDraft)
-  }
-
-  const commitOpening = (): void => {
-    if (!canEdit) return
-    if (!openingOverridden && openingDraft === defaultOpening) return
-    if (openingOverridden && openingDraft === configuredOpening) return
-    void saveOpening.commit(openingDraft)
   }
 
   const dirFeedback = dirError !== null
@@ -308,6 +391,7 @@ function SettingsFormBody({ form, t }: {
         control={(
           <div className={KNOBS_INPUT_GROUP_CLASS}>
             <Input
+              ref={dirInputRef}
               id={dirId}
               className="dsh-fbcs-dir-input"
               value={dirDraft}
@@ -316,8 +400,10 @@ function SettingsFormBody({ form, t }: {
               aria-describedby={`${dirId}-help${dirFeedback !== undefined ? ` ${dirId}-status` : ''}`}
               onFocus={() => { setDirFocused(true) }}
               onBlur={() => {
+                const skip = skipDirBlurRef.current
+                skipDirBlurRef.current = false
                 setDirFocused(false)
-                commitDir()
+                if (!skip) commitDir()
               }}
               onChange={(event) => {
                 const next = event.currentTarget.value
@@ -332,6 +418,7 @@ function SettingsFormBody({ form, t }: {
                   event.preventDefault()
                   commitDir()
                 } else if (event.key === 'Escape') {
+                  skipDirBlurRef.current = true
                   setDirDraft(configuredDir)
                   setDirError(null)
                   event.currentTarget.blur()
@@ -345,6 +432,10 @@ function SettingsFormBody({ form, t }: {
               onReset={() => {
                 setDirError(null)
                 setDirDraft(DEFAULT_CONFIG.contextDir)
+                if (dirFocused) {
+                  skipDirBlurRef.current = true
+                  dirInputRef.current?.blur()
+                }
                 if (dirOverridden) void saveDir.commit(null)
               }}
             />
@@ -352,139 +443,42 @@ function SettingsFormBody({ form, t }: {
         )}
       />
 
-      <KnobItem>
-        <div className="dsh-fbcs-field-block" aria-busy={promptBusy || undefined}>
-          <div className="dsh-fbcs-field-head">
-            <span className="knobs-icon" aria-hidden="true">
-              <IconContextInjectionOutlineMedium size={16} />
-            </span>
-            <div className="knobs-copy">
-              <div className="knobs-title-line">
-                <label className="knobs-title" htmlFor={promptId}>{t('promptLabel')}</label>
-                {promptBusy && <StateDot state="ongoing" size={12} />}
-              </div>
-              <p id={`${promptId}-help`} className="knobs-desc">{t('promptDesc')}</p>
-              {promptDraft.trim() === '' && (
-                <p className={KNOBS_PREVIEW_CLASS}>{t('promptDisabledHint')}</p>
-              )}
-            </div>
-            <div className="dsh-fbcs-field-action">
-              <ResetButton
-                ariaLabel={t('resetPrompt')}
-                tooltip={t('reset')}
-                disabled={!canEdit || (!promptOverridden && promptDraft === DEFAULT_CONFIG.promptTemplate)}
-                onReset={() => {
-                  setPromptDraft(DEFAULT_CONFIG.promptTemplate)
-                  if (promptOverridden) void savePrompt.commit(null)
-                }}
-              />
-            </div>
-          </div>
-          <div className="dsh-fbcs-textarea-wrap">
-            <textarea
-              id={promptId}
-              className="dsh-fbcs-textarea dsh-fbcs-textarea-tall"
-              value={promptDraft}
-              disabled={!canEdit}
-              data-dsh-fbcs-prompt-input=""
-              aria-describedby={`${promptId}-help${promptFeedbackKey !== undefined ? ` ${promptId}-status` : ''}`}
-              onFocus={() => { setPromptFocused(true) }}
-              onBlur={() => {
-                setPromptFocused(false)
-                commitPrompt()
-              }}
-              onChange={(event) => {
-                setPromptDraft(event.currentTarget.value)
-              }}
-              onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                  event.preventDefault()
-                  commitPrompt()
-                } else if (event.key === 'Escape') {
-                  setPromptDraft(configuredPrompt)
-                  event.currentTarget.blur()
-                }
-              }}
-            />
-          </div>
-          {promptFeedbackKey !== undefined && (
-            <p
-              id={`${promptId}-status`}
-              className="knobs-feedback dsh-fbcs-field-feedback"
-              role={knobsFeedbackTone(promptFeedbackKey)}
-            >
-              {t(promptFeedbackKey)}
-            </p>
-          )}
-        </div>
-      </KnobItem>
+      <TextareaKnobRow
+        icon={<IconContextInjectionOutlineMedium size={16} />}
+        title={t('promptLabel')}
+        description={t('promptDesc')}
+        hint={draft => (draft.trim() === '' ? t('promptDisabledHint') : undefined)}
+        effectiveValue={configuredPrompt}
+        resetValue={DEFAULT_CONFIG.promptTemplate}
+        overridden={promptOverridden}
+        canEdit={canEdit}
+        status={status}
+        writable={writable}
+        tall
+        dataAttr="data-dsh-fbcs-prompt-input"
+        resetAriaLabel={t('resetPrompt')}
+        resetTooltip={t('reset')}
+        onSave={next => (next === null ? form.unset('promptTemplate') : form.set('promptTemplate', next))}
+        t={t}
+      />
 
-      <KnobItem>
-        <div className="dsh-fbcs-field-block" aria-busy={openingBusy || undefined}>
-          <div className="dsh-fbcs-field-head">
-            <span className="knobs-icon" aria-hidden="true">
-              <IconNewChatOutlineMedium size={16} />
-            </span>
-            <div className="knobs-copy">
-              <div className="knobs-title-line">
-                <label className="knobs-title" htmlFor={openingId}>{t('openingLabel')}</label>
-                {openingBusy && <StateDot state="ongoing" size={12} />}
-              </div>
-              <p id={`${openingId}-help`} className="knobs-desc">{t('openingDesc')}</p>
-              {openingOverridden && openingDraft.trim() === '' && (
-                <p className={KNOBS_PREVIEW_CLASS}>{t('openingEmptyHint')}</p>
-              )}
-            </div>
-            <div className="dsh-fbcs-field-action">
-              <ResetButton
-                ariaLabel={t('resetOpening')}
-                tooltip={t('reset')}
-                disabled={!canEdit || (!openingOverridden && openingDraft === defaultOpening)}
-                onReset={() => {
-                  setOpeningDraft(defaultOpening)
-                  if (openingOverridden) void saveOpening.commit(null)
-                }}
-              />
-            </div>
-          </div>
-          <div className="dsh-fbcs-textarea-wrap">
-            <textarea
-              id={openingId}
-              className="dsh-fbcs-textarea"
-              value={openingDraft}
-              disabled={!canEdit}
-              data-dsh-fbcs-opening-input=""
-              aria-describedby={`${openingId}-help${openingFeedbackKey !== undefined ? ` ${openingId}-status` : ''}`}
-              onFocus={() => { setOpeningFocused(true) }}
-              onBlur={() => {
-                setOpeningFocused(false)
-                commitOpening()
-              }}
-              onChange={(event) => {
-                setOpeningDraft(event.currentTarget.value)
-              }}
-              onKeyDown={(event) => {
-                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                  event.preventDefault()
-                  commitOpening()
-                } else if (event.key === 'Escape') {
-                  setOpeningDraft(effectiveOpening)
-                  event.currentTarget.blur()
-                }
-              }}
-            />
-          </div>
-          {openingFeedbackKey !== undefined && (
-            <p
-              id={`${openingId}-status`}
-              className="knobs-feedback dsh-fbcs-field-feedback"
-              role={knobsFeedbackTone(openingFeedbackKey)}
-            >
-              {t(openingFeedbackKey)}
-            </p>
-          )}
-        </div>
-      </KnobItem>
+      <TextareaKnobRow
+        icon={<IconNewChatOutlineMedium size={16} />}
+        title={t('openingLabel')}
+        description={t('openingDesc')}
+        hint={draft => (openingOverridden && draft.trim() === '' ? t('openingEmptyHint') : undefined)}
+        effectiveValue={effectiveOpening}
+        resetValue={defaultOpening}
+        overridden={openingOverridden}
+        canEdit={canEdit}
+        status={status}
+        writable={writable}
+        dataAttr="data-dsh-fbcs-opening-input"
+        resetAriaLabel={t('resetOpening')}
+        resetTooltip={t('reset')}
+        onSave={next => (next === null ? form.unset('openingTemplate') : form.set('openingTemplate', next))}
+        t={t}
+      />
     </KnobsPanel>
   )
 }

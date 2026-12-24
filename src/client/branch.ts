@@ -6,6 +6,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -36,6 +37,17 @@ function isInvalidPresetCreateError(error: unknown): boolean {
   return code === 'agent-preset/not-found' || code === 'agent-preset/invalid'
 }
 
+export function sessionWorkingDirectory(
+  sessions: Pick<SessionListState, 'byId'>,
+  sessionId: SessionId,
+  fallbackPath?: string,
+): string | undefined {
+  const row = Object.hasOwn(sessions.byId, sessionId) ? sessions.byId[sessionId] : undefined
+  const projected = (row?.projectionValues as { readonly workingDirectory?: unknown } | undefined)?.workingDirectory
+  if (typeof projected === 'string' && projected !== '') return projected
+  return row?.cwd ?? fallbackPath
+}
+
 export function shouldArchiveOnClick(
   event: {
     readonly altKey: boolean
@@ -60,14 +72,15 @@ export function createBranchFromContextFilesAction(ctx: Context, signal: AbortSi
     const workspaces = ctx.workspaces.list.getSnapshot()
     const sessions = ctx.sessions.list.getSnapshot()
     const workspace = workspaces.items.find(item => item.sessionIds.includes(request.sourceSessionId))
-    const summary = sessions.byId[request.sourceSessionId]
+    const summary = Object.hasOwn(sessions.byId, request.sourceSessionId) ? sessions.byId[request.sourceSessionId] : undefined
     const projections = summary?.projectionValues as { readonly agentPreset?: unknown } | undefined
     const rawPreset = projections?.agentPreset
     const agentPreset = typeof rawPreset === 'string' && rawPreset !== '' ? rawPreset : undefined
+    const cwd = sessionWorkingDirectory(sessions, request.sourceSessionId)
 
     const baseOpts: { workspaceId?: WorkspaceId; cwd?: string } = {}
     if (workspace !== undefined) baseOpts.workspaceId = workspace.workspaceId
-    else if (summary?.cwd !== undefined) baseOpts.cwd = summary.cwd
+    else if (cwd !== undefined) baseOpts.cwd = cwd
 
     let targetId: SessionId
     try {
@@ -87,7 +100,7 @@ export function createBranchFromContextFilesAction(ctx: Context, signal: AbortSi
     }
 
     try {
-      await ctx.sessions.using(targetId, { source: 'contextSwitch', signal }, async (reference) => {
+      await ctx.sessions.using(targetId, { source: 'contextSwitch', connection: false, signal }, async (reference) => {
         signal.throwIfAborted()
         const references: ReferenceInsert[] = request.files.map(file => ({
           source: 'reference',

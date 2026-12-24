@@ -84,21 +84,18 @@ test('extractContextFiles enforces segment boundary, deduplicates, preserves ord
       {
         path: '/repo/tasks/2026-12-24-alpha/README.md',
         subpath: '2026-12-24-alpha/README.md',
-        displayPath: 'tasks/2026-12-24-alpha/README.md',
         label: '2026-12-24-alpha/README.md',
         mention: '@/repo/tasks/2026-12-24-alpha/README.md',
       },
       {
         path: '/repo/tasks/2026-12-24-beta/README.md',
         subpath: '2026-12-24-beta/README.md',
-        displayPath: 'tasks/2026-12-24-beta/README.md',
         label: '2026-12-24-beta/README.md',
         mention: '@/repo/tasks/2026-12-24-beta/README.md',
       },
       {
         path: '/repo/tasks/my folder/plan notes.md',
         subpath: 'my folder/plan notes.md',
-        displayPath: 'tasks/my folder/plan notes.md',
         label: 'plan notes.md',
         mention: '@"/repo/tasks/my folder/plan notes.md"',
       },
@@ -115,7 +112,6 @@ test('extractContextFiles works with relative contextDir without cwd and with ab
     [{
       path: 'records/spec.md',
       subpath: 'spec.md',
-      displayPath: 'spec.md',
       label: 'spec.md',
       mention: '@records/spec.md',
     }],
@@ -130,7 +126,6 @@ test('extractContextFiles works with relative contextDir without cwd and with ab
     [{
       path: '/shared/ctx/topic/plan.md',
       subpath: 'topic/plan.md',
-      displayPath: 'topic/plan.md',
       label: 'plan.md',
       mention: '@/shared/ctx/topic/plan.md',
     }],
@@ -147,7 +142,6 @@ test('extractContextFiles handles Windows drive case-insensitivity and formatFil
     [{
       path: 'c:/work/tasks/spec.md',
       subpath: 'spec.md',
-      displayPath: 'tasks/spec.md',
       label: 'spec.md',
       mention: '@c:/work/tasks/spec.md',
     }],
