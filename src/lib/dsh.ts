@@ -17,3 +17,12 @@ export const PROMPT_SECTION_NAME = 'plugin:dsh-file-based-context-switching'
 
 /** Retirement notice emitted when the plugin or its prompt section unloads. */
 export const PROMPT_RETIREMENT = 'The instructions for plugin:dsh-file-based-context-switching no longer apply.'
+
+/** Root-agent tool name managing dated records under the configured context folder. */
+export const TOOL_NAME = 'context_records'
+
+/** Owner-authenticated Host fetch route shared by the `/context-branch` command. */
+export const RECORDS_API_PATH = '/api/plugins/dsh-file-based-context-switching/records'
+
+/** Client slash command name opening a fresh session from an active context record. */
+export const BRANCH_COMMAND_NAME = 'context-branch'

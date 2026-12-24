@@ -1,6 +1,8 @@
 # Activates the bundle. The Host half injects the configurable system prompt
-# section and disables the auto-generated settings page; the Client half adds
-# the reply branch action and the detail-page settings panel.
+# section, disables the auto-generated settings page, exposes the root-only
+# `context_records` tool, and serves the `/context-branch` owner route; the
+# Client half adds the reply branch action, `/context-branch` slash command,
+# and detail-page settings panel.
 - insert:
     - id: dsh-file-based-context-switching
       name: '@miorin/dsh-file-based-context-switching'

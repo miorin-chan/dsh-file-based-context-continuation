@@ -279,8 +279,8 @@ function createMockClient(options: {
         },
       },
     },
-    inject(_deps: readonly string[], fn: (scope: unknown) => void) {
-      fn(ctx)
+    inject(deps: readonly string[], fn: (scope: unknown) => void) {
+      if (deps.every(dep => dep in ctx)) fn(ctx)
     },
     effect(fn: () => () => void) {
       const cleanup = fn()

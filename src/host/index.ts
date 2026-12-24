@@ -3,24 +3,34 @@
  *
  * Declares three live volatile configuration fields (`contextDir`,
  * `promptTemplate`, `openingTemplate`), disables DSH's auto-generated settings
- * page in favor of the custom `KnobsPanel` in `client.js`, and registers one
- * system-prompt section for root conversations (skipped for subagents).
+ * page in favor of the custom `KnobsPanel` in `client.js`, registers one
+ * system-prompt section for root conversations (skipped for subagents), exposes
+ * the root-agent `context_records` lifecycle tool, and serves an
+ * owner-authenticated fetch route for the client `/context-branch` command.
  */
 
 import type { Context, Volatile } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-settings'
 import type { AssembleContext, PromptSectionOrderName } from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-user-approval'
+import type {} from '@deepseek-ai/dsh-working-directory'
 // Bundled from @deepseek-ai/schemastery 3.20.2-alpha.3, src/index.ts (object, string).
 import z from '@deepseek-ai/schemastery'
 import {
   DEFAULT_CONFIG,
+  normalizeContextDir,
   resolvePromptText,
 } from '@miorin/file-based-context-switching/core'
 import {
   ENTRY_ID,
   PROMPT_RETIREMENT,
   PROMPT_SECTION_NAME,
+  TOOL_NAME,
 } from '../lib/dsh.js'
+import { registerContextRecordsRoute } from './route.js'
+import { createContextRecordsTool, isSubagentScope, isSubagentSession } from './tool.js'
 
 /** Loader entry name and bundle row id. */
 export const name = ENTRY_ID
@@ -48,24 +58,16 @@ function readVolatile(field: Volatile<string> | string | undefined, fallback: st
 }
 
 /**
- * Skip delegated subagents so they neither pay extra prompt tokens nor mutate
- * the parent task's durable records. Fail open on missing/unreadable headers.
- */
-function isSubagentSession(session: unknown): boolean {
-  if (session === null || typeof session !== 'object' || !('header' in session)) return false
-  const header = session.header
-  if (header === null || typeof header !== 'object' || !('origin' in header)) return false
-  return header.origin === 'subagent'
-}
-
-/**
- * Register the configurable system-prompt section and emit `system-prompt/change`
- * whenever volatile config updates change the rendered instruction text.
+ * Register the configurable system-prompt section, `context_records` tool, and
+ * authenticated records route, updating prompt text whenever volatile settings change.
  */
 export function apply(ctx: Context, config?: HostConfig): void {
   ctx.inject(['settings'], (scope) => {
     scope.effect(() => scope.settings.configure({ auto: false }, ctx.fiber))
   })
+
+  const currentContextDir = (): string =>
+    normalizeContextDir(readVolatile(config?.contextDir, DEFAULT_CONFIG.contextDir))
 
   const currentPromptText = (): string => resolvePromptText({
     contextDir: readVolatile(config?.contextDir, DEFAULT_CONFIG.contextDir),
@@ -90,4 +92,29 @@ export function apply(ctx: Context, config?: HostConfig): void {
     lastRendered = nextRendered
     ctx.emit('system-prompt/change')
   }), `${ENTRY_ID}: volatile-update`)
+
+  ctx.inject(['tools'], (scope) => {
+    const tool = createContextRecordsTool({
+      getContextDir: currentContextDir,
+      getWorkingDirectory: () => scope.get('workingDirectory'),
+      getSandboxPolicy: () => scope.get('sandboxPolicy'),
+      getApproval: () => scope.get('approval'),
+    })
+    const registry = {
+      get(toolName: string, targetScope?: unknown) {
+        if (toolName !== TOOL_NAME) return undefined
+        if (targetScope === undefined) return tool
+        return isSubagentScope(targetScope) ? undefined : tool
+      },
+      getAll(targetScope?: unknown) {
+        if (targetScope === undefined) return [tool]
+        return isSubagentScope(targetScope) ? [] : [tool]
+      },
+    }
+    scope.effect(() => scope.tools.include(registry), `${ENTRY_ID}: tools`)
+  })
+
+  ctx.inject(['connection'], (scope) => {
+    registerContextRecordsRoute(scope, currentContextDir)
+  })
 }
