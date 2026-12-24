@@ -14,11 +14,13 @@ import type { AssembleContext, PromptSectionOrderName } from '@deepseek-ai/dsh-s
 import z from '@deepseek-ai/schemastery'
 import {
   DEFAULT_CONFIG,
+  resolvePromptText,
+} from '@miorin/file-based-context-switching/core'
+import {
   ENTRY_ID,
   PROMPT_RETIREMENT,
   PROMPT_SECTION_NAME,
-  resolvePromptText,
-} from '../lib/config.js'
+} from '../lib/dsh.js'
 
 /** Loader entry name and bundle row id. */
 export const name = ENTRY_ID

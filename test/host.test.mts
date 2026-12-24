@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
+import { DEFAULT_PROMPT_TEMPLATE } from '@miorin/file-based-context-switching/core'
 import { apply, Config, inject, name, type HostConfig } from '../index.js'
-import { DEFAULT_PROMPT_TEMPLATE, PROMPT_RETIREMENT, PROMPT_SECTION_NAME } from '../lib/config.js'
+import { PROMPT_RETIREMENT, PROMPT_SECTION_NAME } from '../lib/dsh.js'
 
 function makeVolatile<T>(initial: T) {
   let value = initial

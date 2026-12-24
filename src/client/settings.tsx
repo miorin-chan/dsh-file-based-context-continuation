@@ -30,13 +30,12 @@ import {
 } from '@miorin/dsh-plugin-knobs-ui'
 import {
   DEFAULT_CONFIG,
-  ENTRY_ID,
-  PACKAGE_NAME,
   hasUserOverride,
   validateContextDir,
   type ContextDirError,
   type ContextSwitchConfig,
-} from '../lib/config.js'
+} from '@miorin/file-based-context-switching/core'
+import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
 import type { LabelKey } from './locales.js'
 
 export interface SettingsInjected {

@@ -33,6 +33,9 @@
 - 不替代工作区自身的目录模板、脚本或归档流程；提示词会尊重工作区既有模板与辅助脚本。
 - 不改动 DSH 本体或私有实现，所有配置通过宿主 live volatile `Config` 保存，启停时完整释放注册资源。
 - 详情页仅展示一两句简介、一张结果图和原生设置面板，完整说明与限制放在 `README.md` / `README.zh.md`。
+- 本插件作为 DSH 薄适配层，目录校验、提示词模板展开、八语默认开场白与 Markdown 链接解析均
+  复用共享包 [`@miorin/file-based-context-switching`](../../packages/file-based-context-switching/DESIGN.md)；
+  文件系统记录生命周期、CLI（`fbcs`）与 stdio MCP Server 归属该共享包。
 
 ## 验收标准
 

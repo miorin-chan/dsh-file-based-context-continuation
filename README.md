@@ -5,8 +5,10 @@ and cite those files at the end of its final response.
 Whenever a finalized reply links files inside that folder, a **Branch from context files** button appears
 in the reply action bar to open a fresh session prefilled with those `@file` references and an opening prompt.
 
-See [DESIGN.md](DESIGN.md) for product goals and acceptance criteria, and [docs/README.md](docs/README.md)
-for the documentation index.
+See [DESIGN.md](DESIGN.md) for product goals and acceptance criteria,
+and [docs/README.md](docs/README.md) for the documentation index.
+The host-agnostic core, filesystem record lifecycle, `fbcs` CLI, and stdio MCP server live
+in [`@miorin/file-based-context-switching`](../../packages/file-based-context-switching/README.md).
 
 ## Features
 

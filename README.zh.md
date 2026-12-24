@@ -5,6 +5,8 @@
 并预填这些文件的 `@file` 引用与一段可自定义的开头。
 
 产品目标与验收标准见 [DESIGN.md](DESIGN.md)，文档索引见 [docs/README.md](docs/README.md)。
+宿主无关核心逻辑、文件系统记录生命周期、`fbcs` CLI 与 stdio MCP Server 由共享包
+[`@miorin/file-based-context-switching`](../../packages/file-based-context-switching/README.zh.md) 提供。
 
 ## 功能
 

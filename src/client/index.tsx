@@ -28,18 +28,15 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import {
   DEFAULT_CONFIG,
-  ENTRY_ID,
-  PACKAGE_NAME,
+  extractAssistantMarkdown,
+  extractContextFiles,
   hasUserOverride,
   normalizeContextDir,
   resolveOpeningText,
   type ContextSwitchConfig,
-} from '../lib/config.js'
-import {
-  extractAssistantMarkdown,
-  extractContextFiles,
   type MatchedContextFile,
-} from '../lib/links.js'
+} from '@miorin/file-based-context-switching/core'
+import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
 import { createBranchFromContextFilesAction, sessionWorkingDirectory, shouldArchiveOnClick } from './branch.js'
 import { labels, namespace } from './locales.js'
 import { ContextSwitchSettings } from './settings.js'

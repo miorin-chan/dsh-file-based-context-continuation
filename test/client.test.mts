@@ -10,7 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { DEFAULT_CONFIG, type ContextSwitchConfig } from '../lib/config.js'
+import { DEFAULT_CONFIG, type ContextSwitchConfig } from '@miorin/file-based-context-switching/core'
 
 const CLIENT_JS = readFileSync(resolve(import.meta.dirname, '..', 'client.js'), 'utf8')
 

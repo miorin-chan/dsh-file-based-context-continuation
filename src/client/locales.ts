@@ -5,8 +5,9 @@
  * Every locale declares the full key set directly (no English spread fallbacks).
  */
 
+import { DEFAULT_OPENINGS } from '@miorin/file-based-context-switching/core'
 import type { KnobsFeedbackKey } from '@miorin/dsh-plugin-knobs-ui'
-import { ENTRY_ID } from '../lib/config.js'
+import { ENTRY_ID } from '../lib/dsh.js'
 
 export const namespace = ENTRY_ID
 
@@ -17,7 +18,7 @@ export const en = {
   archiveHint: '{key} Archive current',
   branchFailed: 'Could not branch a new session from context files. Try again.',
   archiveFailed: 'Switched to the new session, but could not archive the original session.',
-  defaultOpening: 'Read the referenced context files above to pick up the goal, confirmed decisions, and remaining items, then continue.',
+  defaultOpening: DEFAULT_OPENINGS.en,
   settingsTitle: 'Context switching',
   dirLabel: 'Context folder',
   dirDesc: 'Workspace-relative or absolute folder where working records live. Replies linking files inside this folder show the branch action.',
@@ -51,7 +52,7 @@ export const zh = {
   archiveHint: '{key} 归档当前',
   branchFailed: '未能按上下文文件创建新会话，请重试。',
   archiveFailed: '已切换到新会话，但未能归档原会话。',
-  defaultOpening: '先阅读上述上下文文件，承接其中的目标、已确认结论与未完事项，继续推进。',
+  defaultOpening: DEFAULT_OPENINGS.zh,
   settingsTitle: '上下文切换',
   dirLabel: '上下文目录',
   dirDesc: '存放有效工作记录的工作区相对路径或绝对路径。回复引用该目录内的文件时，动作栏会显示分支按钮。',
@@ -83,7 +84,7 @@ export const ja = {
   archiveHint: '{key} 元のセッションをアーカイブ',
   branchFailed: 'コンテキストファイルから新規セッションを作成できませんでした。もう一度お試しください。',
   archiveFailed: '新規セッションへ切り替えましたが、元のセッションをアーカイブできませんでした。',
-  defaultOpening: '上記のコンテキストファイルを読み取り、目標・確定事項・残りの作業を引き継いで進めてください。',
+  defaultOpening: DEFAULT_OPENINGS.ja,
   settingsTitle: 'コンテキスト切り替え',
   dirLabel: 'コンテキストフォルダ',
   dirDesc: '作業記録を保存するワークスペース相対パスまたは絶対パスです。このフォルダ内のファイルリンクを含む返信に分岐ボタンを表示します。',
@@ -115,7 +116,7 @@ export const de = {
   archiveHint: '{key} Aktuelle archivieren',
   branchFailed: 'Neue Sitzung konnte nicht aus den Kontextdateien erstellt werden. Bitte erneut versuchen.',
   archiveFailed: 'Zur neuen Sitzung gewechselt, aber die ursprüngliche Sitzung konnte nicht archiviert werden.',
-  defaultOpening: 'Lesen Sie zuerst die oben referenzierten Kontextdateien, übernehmen Sie Ziel, bestätigte Entscheidungen und offene Punkte und fahren Sie fort.',
+  defaultOpening: DEFAULT_OPENINGS.de,
   settingsTitle: 'Kontextwechsel',
   dirLabel: 'Kontextordner',
   dirDesc: 'Arbeitsbereichsrelativer oder absoluter Ordner für Arbeitsnotizen. Antworten mit Dateilinks aus diesem Ordner zeigen die Verzweigungsaktion.',
@@ -147,7 +148,7 @@ export const es = {
   archiveHint: '{key} Archivar actual',
   branchFailed: 'No se pudo crear una nueva sesión desde los archivos de contexto. Inténtelo de nuevo.',
   archiveFailed: 'Se cambió a la nueva sesión, pero no se pudo archivar la sesión original.',
-  defaultOpening: 'Lea primero los archivos de contexto citados arriba para retomar el objetivo, las decisiones confirmadas y las tareas pendientes, y continúe.',
+  defaultOpening: DEFAULT_OPENINGS.es,
   settingsTitle: 'Cambio de contexto',
   dirLabel: 'Carpeta de contexto',
   dirDesc: 'Ruta relativa al espacio de trabajo o absoluta donde se guardan los registros. Las respuestas que citan archivos en esta carpeta muestran el botón de bifurcación.',
@@ -179,7 +180,7 @@ export const fr = {
   archiveHint: '{key} Archiver l’actuelle',
   branchFailed: 'Impossible de créer une nouvelle session depuis les fichiers de contexte. Réessayez.',
   archiveFailed: 'La nouvelle session est ouverte, mais la session d’origine n’a pas pu être archivée.',
-  defaultOpening: 'Lisez d’abord les fichiers de contexte référencés ci-dessus pour reprendre l’objectif, les décisions confirmées et les points restants, puis poursuivez.',
+  defaultOpening: DEFAULT_OPENINGS.fr,
   settingsTitle: 'Changement de contexte',
   dirLabel: 'Dossier de contexte',
   dirDesc: 'Dossier relatif à l’espace de travail ou absolu pour vos notes de travail. Les réponses citant des fichiers dans ce dossier affichent le bouton de branche.',
@@ -211,7 +212,7 @@ export const pt = {
   archiveHint: '{key} Arquivar atual',
   branchFailed: 'Não foi possível criar uma nova sessão pelos arquivos de contexto. Tente novamente.',
   archiveFailed: 'A nova sessão foi aberta, mas não foi possível arquivar a sessão original.',
-  defaultOpening: 'Leia primeiro os arquivos de contexto referenciados acima para retomar o objetivo, as decisões confirmadas e os itens pendentes, e continue.',
+  defaultOpening: DEFAULT_OPENINGS.pt,
   settingsTitle: 'Troca de contexto',
   dirLabel: 'Pasta de contexto',
   dirDesc: 'Pasta relativa ao espaço de trabalho ou absoluta para os registros. Respostas com links para arquivos nessa pasta exibem o botão de ramificação.',
@@ -243,7 +244,7 @@ export const ru = {
   archiveHint: '{key} В архив текущий',
   branchFailed: 'Не удалось создать новый сеанс по файлам контекста. Попробуйте ещё раз.',
   archiveFailed: 'Переключено на новый сеанс, но исходный не удалось архивировать.',
-  defaultOpening: 'Сначала прочитайте указанные выше контекстные файлы, чтобы принять цель, подтверждённые решения и оставшиеся шаги, затем продолжите работу.',
+  defaultOpening: DEFAULT_OPENINGS.ru,
   settingsTitle: 'Переключение контекста',
   dirLabel: 'Папка контекста',
   dirDesc: 'Относительный или абсолютный путь для рабочих записей. В ответах со ссылками на файлы из этой папки появляется кнопка ответвления.',
