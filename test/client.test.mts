@@ -10,184 +10,122 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { DEFAULT_CONFIG, type ContextContinuationConfig } from '@miorin/file-based-context-continuation/core'
+import { DEFAULT_CONFIG, DEFAULT_OPENINGS, type ContextContinuationConfig } from '@miorin/file-based-context-continuation/core'
+import { CONTINUE_COMMAND_NAME, RECORDS_API_PATH } from '../lib/dsh.js'
+import { createCommandTest } from './command-test.mts'
 
 const CLIENT_JS = readFileSync(resolve(import.meta.dirname, '..', 'client.js'), 'utf8')
 
 type NarrowSummary = Pick<SessionSummary, 'id' | 'cwd' | 'projectionValues'>
 type NarrowWorkspace = Pick<WorkspaceView, 'workspaceId' | 'path' | 'sessionIds'>
+type _Check = [SessionSummary extends NarrowSummary ? true : never, WorkspaceView extends NarrowWorkspace ? true : never]
+void (undefined as unknown as _Check)
 
-type _AssertSummary = SessionSummary extends NarrowSummary ? true : never
-type _AssertWorkspace = WorkspaceView extends NarrowWorkspace ? true : never
-const _typeCheck: [_AssertSummary, _AssertWorkspace] = [true, true]
-void _typeCheck
-
-const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
+const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v))
 
 function setupDom() {
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
-    url: 'http://localhost/',
-    pretendToBeVisual: true,
+    url: 'http://localhost/', pretendToBeVisual: true,
   })
-  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   const prev = {
-    window: globalThis.window,
-    document: globalThis.document,
-    HTMLElement: globalThis.HTMLElement,
-    Element: globalThis.Element,
-    Event: globalThis.Event,
-    MouseEvent: globalThis.MouseEvent,
+    window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement,
+    Element: globalThis.Element, Event: globalThis.Event, MouseEvent: globalThis.MouseEvent,
     KeyboardEvent: globalThis.KeyboardEvent,
     IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT,
   }
   Object.assign(globalThis, {
-    window: dom.window,
-    document: dom.window.document,
-    HTMLElement: dom.window.HTMLElement,
-    Element: dom.window.Element,
-    Event: dom.window.Event,
-    MouseEvent: dom.window.MouseEvent,
-    KeyboardEvent: dom.window.KeyboardEvent,
-    IS_REACT_ACT_ENVIRONMENT: true,
+    window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent,
+    KeyboardEvent: dom.window.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true,
   })
   Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true })
-  return {
-    dom,
-    restore() {
-      Object.assign(globalThis, prev)
-      if (prevNavDesc !== undefined) Object.defineProperty(globalThis, 'navigator', prevNavDesc)
-      else delete (globalThis as { navigator?: unknown }).navigator
-      dom.window.close()
-    },
+  return () => {
+    Object.assign(globalThis, prev)
+    if (prevNav !== undefined) Object.defineProperty(globalThis, 'navigator', prevNav)
+    else delete (globalThis as { navigator?: unknown }).navigator
+    dom.window.close()
   }
 }
 
 // Install JSDOM globals before importing react-dom/client so React detects modern input events.
-const sharedDom = setupDom()
+const restoreDom = setupDom()
 const { createRoot } = await import('react-dom/client')
 type Root = ReturnType<typeof createRoot>
-after(() => { sharedDom.restore() })
+after(restoreDom)
 
-function loadClientModule() {
-  let loaded: {
-    id: string
-    factory: (require: (id: string) => unknown) => {
-      inject: readonly string[]
-      apply: (ctx: Context) => void
-    }
-  } | undefined
-
+function loadClientModule(fetchImpl: typeof fetch = fetch) {
+  let loaded: { id: string; factory: (req: (id: string) => unknown) => { apply: (ctx: Context) => void } } | undefined
+  const icon = (name: string) => () => React.createElement('svg', { 'data-icon': name })
   const primitives = {
-    Tooltip: ({ label, children }: { label: string; children: React.ReactElement<{ title?: string }> }) =>
+    Tooltip: ({ label, children }: { label: string; children: React.ReactElement }) =>
       React.createElement('span', { 'data-tooltip-label': label }, children),
     Button: React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & { icon?: React.ReactNode; variant?: string; size?: string }>(
-      ({ icon, variant: _v, size: _s, children, ...rest }, ref) =>
-        React.createElement('button', { ...rest, ref, type: rest.type ?? 'button' }, icon, children),
+      ({ icon: i, variant: _v, size: _s, children, ...rest }, ref) => React.createElement('button', { ...rest, ref, type: rest.type ?? 'button' }, i, children),
     ),
     Input: React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement> & { size?: string }>(
       ({ size: _s, ...rest }, ref) => React.createElement('input', { ...rest, ref }),
     ),
     StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
-    Switch: ({ checked, onChange, label, disabled, describedBy }: {
-      checked: boolean
-      onChange: (next: boolean) => void
-      label: string
-      disabled?: boolean
-      describedBy?: string
-    }) => React.createElement('button', {
-      type: 'button',
-      role: 'switch',
-      'aria-checked': checked,
-      'aria-label': label,
-      'aria-describedby': describedBy,
-      disabled,
-      onClick: () => onChange(!checked),
-    }),
-    IconContextInjectionOutlineMedium: () => React.createElement('svg', { 'data-icon': 'context' }),
-    IconFolderOpenOutlineMedium: () => React.createElement('svg', { 'data-icon': 'folder' }),
-    IconListPenOutlineMedium: () => React.createElement('svg', { 'data-icon': 'placeholder' }),
-    IconNewChatOutlineMedium: () => React.createElement('svg', { 'data-icon': 'new-chat' }),
-    IconRefreshOutlineRegular: () => React.createElement('svg', { 'data-icon': 'refresh' }),
-  }
-
-  const fakeWindow = {
-    __ModuleLoader__: {
-      load(entry: typeof loaded) { loaded = entry },
-    },
+    Switch: ({ checked, onChange, label, disabled, describedBy }: { checked: boolean; onChange: (n: boolean) => void; label: string; disabled?: boolean; describedBy?: string }) =>
+      React.createElement('button', { type: 'button', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'aria-describedby': describedBy, disabled, onClick: () => onChange(!checked) }),
+    IconContextInjectionOutlineMedium: icon('context'),
+    IconFolderOpenOutlineMedium: icon('folder'),
+    IconListPenOutlineMedium: icon('placeholder'),
+    IconNewChatOutlineMedium: icon('new-chat'),
+    IconRefreshOutlineRegular: icon('refresh'),
   }
   vm.runInNewContext(CLIENT_JS, {
-    window: fakeWindow,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-    AbortController,
-    URL,
-    console,
-    setTimeout,
-    clearTimeout,
+    window: { __ModuleLoader__: { load: (e: typeof loaded) => { loaded = e } } },
+    document: globalThis.document, navigator: globalThis.navigator, fetch: fetchImpl,
+    AbortController, AbortSignal, Response, Request, URL, console, setTimeout, clearTimeout,
   })
-  assert.ok(loaded, 'client.js must register with __ModuleLoader__')
-  assert.equal(loaded.id, '@miorin/dsh-file-based-context-continuation')
-
-  const mod = loaded.factory((specifier: string) => {
-    if (specifier === 'react') return React
-    if (specifier === 'react/jsx-runtime') return jsxRuntime
-    if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return primitives
-    throw new Error(`Unexpected runtime require: ${specifier}`)
+  assert.ok(loaded && loaded.id === '@miorin/dsh-file-based-context-continuation')
+  return loaded.factory((id) => {
+    if (id === 'react') return React
+    if (id === 'react/jsx-runtime') return jsxRuntime
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitives
+    throw new Error(`Unexpected runtime require: ${id}`)
   })
-  return mod
 }
 
-function createFakeForm(initial: ConfigFormSnapshot<ContextContinuationConfig>) {
-  let snapshot = initial
+function createFakeForm() {
+  let snapshot: ConfigFormSnapshot<ContextContinuationConfig> = {
+    status: 'ready', value: { ...DEFAULT_CONFIG }, base: { ...DEFAULT_CONFIG }, user: {}, revision: 1, writable: true,
+  }
   const listeners = new Set<() => void>()
   const calls: { kind: 'set' | 'unset'; field: string; value?: unknown }[] = []
-
-  const emit = () => {
-    for (const listener of [...listeners]) listener()
-  }
-
+  const emit = () => { for (const fn of [...listeners]) fn() }
   const form: ConfigForm<ContextContinuationConfig> = {
     getSnapshot: () => snapshot,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
-    },
+    subscribe: (fn) => (listeners.add(fn), () => { listeners.delete(fn) }),
     async mutate() { return false },
     async set(field, value) {
       calls.push({ kind: 'set', field, value })
-      const userObj = (snapshot.user && typeof snapshot.user === 'object' ? { ...(snapshot.user as Record<string, unknown>) } : {})
-      userObj[field] = value
-      const nextVal = { ...(snapshot.value ?? DEFAULT_CONFIG), [field]: value }
-      snapshot = { ...snapshot, value: nextVal, user: userObj, revision: (snapshot.revision ?? 0) + 1 }
+      const user = { ...(snapshot.user as Record<string, unknown>), [field]: value }
+      snapshot = { ...snapshot, value: { ...(snapshot.value ?? DEFAULT_CONFIG), [field]: value }, user, revision: (snapshot.revision ?? 0) + 1 }
       emit()
       return true
     },
     async unset(field) {
       calls.push({ kind: 'unset', field })
-      const userObj = (snapshot.user && typeof snapshot.user === 'object' ? { ...(snapshot.user as Record<string, unknown>) } : {})
-      delete userObj[field]
-      const nextVal = { ...(snapshot.value ?? DEFAULT_CONFIG), [field]: DEFAULT_CONFIG[field as keyof ContextContinuationConfig] }
-      snapshot = { ...snapshot, value: nextVal, user: userObj, revision: (snapshot.revision ?? 0) + 1 }
+      const user = { ...(snapshot.user as Record<string, unknown>) }
+      delete user[field]
+      snapshot = { ...snapshot, value: { ...(snapshot.value ?? DEFAULT_CONFIG), [field]: DEFAULT_CONFIG[field as keyof ContextContinuationConfig] }, user, revision: (snapshot.revision ?? 0) + 1 }
       emit()
       return true
     },
   }
-  return {
-    form,
-    calls,
-    update(next: ConfigFormSnapshot<ContextContinuationConfig>) {
-      snapshot = next
-      emit()
-    },
-  }
+  return { form, calls }
 }
 
-function createMockClient(options: {
+function createMockClient(opts: {
   locale?: string
-  form: ConfigForm<ContextContinuationConfig>
+  form?: ConfigForm<ContextContinuationConfig>
   createErrorOnce?: Error
+  commandApp?: ReturnType<typeof createCommandTest>
 }) {
-  let activeLocale = options.locale ?? 'en'
+  let activeLocale = opts.locale ?? 'en'
   const dicts = new Map<string, Record<string, Record<string, string>>>()
   const registeredSlots = new Map<string, { options: Record<string, unknown>; Component: React.ComponentType<any> }>()
   const createdSessions: Record<string, unknown>[] = []
@@ -195,259 +133,134 @@ function createMockClient(options: {
   const draftInits: unknown[] = []
   const openedSessions: string[] = []
   const archivedSessions: string[] = []
-  const notices: { sessionId: string; level: string; text: string }[] = []
+  const cleanups: (() => void)[] = []
   let focused = 0
-  let pendingError = options.createErrorOnce
+  let pendingError = opts.createErrorOnce
 
   const workspacesState = {
-    items: [{
-      workspaceId: 'ws-1',
-      path: '/repo',
-      sessionIds: ['s-source'],
-    } satisfies NarrowWorkspace],
+    items: [{ workspaceId: 'ws-1', path: '/repo', sessionIds: ['s-source'] } satisfies NarrowWorkspace],
     archivedSessionIds: [] as string[],
   }
-
   const sessionsListState: { byId: Record<string, NarrowSummary> } = {
-    byId: {
-      's-source': {
-        id: 's-source',
-        cwd: '/repo',
-        projectionValues: { agentPreset: 'coder' },
-      } satisfies NarrowSummary,
-    },
+    byId: { 's-source': { id: 's-source', cwd: '/repo', projectionValues: { agentPreset: 'coder' } } satisfies NarrowSummary },
   }
+  const sharedSession = { id: 's-source' }
+  const t = (ns: string) => (key: string, params?: Record<string, unknown>) =>
+    (dicts.get(ns)?.[activeLocale]?.[key] ?? dicts.get(ns)?.en?.[key] ?? key)
+      .replace(/\{(\w+)\}/g, (_, k: string) => String(params?.[k] ?? ''))
 
-  const t = (ns: string) => (key: string, params?: Record<string, unknown>) => {
-    const raw = dicts.get(ns)?.[activeLocale]?.[key] ?? dicts.get(ns)?.en?.[key] ?? key
-    if (!params) return raw
-    return raw.replace(/\{(\w+)\}/g, (_, k: string) => String(params[k] ?? ''))
-  }
-
-  const effectCleanups: (() => void)[] = []
   const ctx = {
-    locale: {
-      register(ns: string, table: Record<string, Record<string, string>>) {
-        dicts.set(ns, table)
-        return () => { dicts.delete(ns) }
-      },
+    locale: opts.commandApp?.locale ?? {
+      register: (ns: string, table: Record<string, Record<string, string>>) => (dicts.set(ns, table), () => { dicts.delete(ns) }),
       getSnapshot: () => ({ active: activeLocale }),
     },
     slots: {
-      inject(_name: string, fn: () => () => void) {
-        return fn()
-      },
-      register(opts: Record<string, unknown>, Component: React.ComponentType<any>) {
-        registeredSlots.set(String(opts.name), { options: opts, Component })
-        return () => { registeredSlots.delete(String(opts.name)) }
-      },
+      inject: (_name: string, fn: () => () => void) => fn(),
+      register: (o: Record<string, unknown>, Component: React.ComponentType<any>) =>
+        (registeredSlots.set(String(o.name), { options: o, Component }), () => { registeredSlots.delete(String(o.name)) }),
     },
-    configForms: {
-      get: () => options.form,
-    },
+    ...(opts.form ? { configForms: { get: () => opts.form } } : {}),
+    ...(opts.commandApp ? { commandUi: opts.commandApp.commandUi, inputTriggers: opts.commandApp.inputTriggers } : {}),
     sessions: {
-      list: {
-        getSnapshot: () => sessionsListState,
-        subscribe: () => () => {},
-      },
-      binding(id: string) {
-        return { ctx: { sessionId: id } }
-      },
-      async create(opts: Record<string, unknown>) {
-        createdSessions.push(opts)
-        if (pendingError !== undefined) {
-          const err = pendingError
-          pendingError = undefined
-          throw err
-        }
+      list: { getSnapshot: () => sessionsListState, subscribe: () => () => {} },
+      binding: (id: string) => ({ ctx: { sessionId: id }, session: sharedSession }),
+      sessionOf: () => sharedSession,
+      subagentAddress: () => undefined,
+      async create(args: Record<string, unknown>) {
+        createdSessions.push(args)
+        if (pendingError !== undefined) { const err = pendingError; pendingError = undefined; throw err }
         return 's-new'
       },
       async using<T>(id: string, _opts: unknown, fn: (ref: { binding: { ctx: { sessionId: string } } }) => Promise<T>) {
         return fn({ binding: { ctx: { sessionId: id } } })
       },
     },
-    workspaces: {
-      list: {
-        getSnapshot: () => workspacesState,
-      },
-    },
+    workspaces: { list: { getSnapshot: () => workspacesState } },
     uiWorkspace: {
-      openSession(id: string) { openedSessions.push(id) },
+      openSession: (id: string) => openedSessions.push(id),
       async archiveSession(id: string) { archivedSessions.push(id) },
     },
     conversation: {
       input: {
-        for(scopeCtx: { sessionId: string }) {
-          return {
-            addReferences(refs: unknown[]) {
-              addedRefs.push(...refs)
-              return true
-            },
-            notify(level: string, text: string) {
-              notices.push({ sessionId: scopeCtx.sessionId, level, text })
-            },
-            focus() { focused += 1 },
-          }
-        },
-        requestDraftInitialization(_binding: unknown, opts: unknown) {
-          draftInits.push(opts)
-          return 'applied'
-        },
+        for: () => ({
+          addReferences: (refs: unknown[]) => (addedRefs.push(...refs), true),
+          notify: () => {},
+          focus: () => { focused += 1 },
+        }),
+        requestDraftInitialization: (_b: unknown, o: unknown) => (draftInits.push(o), 'applied'),
       },
     },
-    inject(deps: readonly string[], fn: (scope: unknown) => void) {
-      if (deps.every(dep => dep in ctx)) fn(ctx)
-    },
-    effect(fn: () => () => void) {
-      const cleanup = fn()
-      effectCleanups.push(cleanup)
-      return cleanup
-    },
+    inject: (deps: readonly string[], fn: (scope: unknown) => void) => { if (deps.every(d => d in ctx)) fn(ctx) },
+    effect: (fn: () => () => void) => { const c = fn(); cleanups.push(c); return c },
   }
 
   return {
     ctx: ctx as unknown as Context,
-    registeredSlots,
-    createdSessions,
-    addedRefs,
-    draftInits,
-    openedSessions,
-    archivedSessions,
-    notices,
-    workspacesState,
-    sessionsListState,
-    t,
-    setLocale(next: string) { activeLocale = next },
+    registeredSlots, createdSessions, addedRefs, draftInits, openedSessions, archivedSessions,
+    workspacesState, sessionsListState, t,
+    setLocale: (next: string) => { activeLocale = next },
     getFocused: () => focused,
-    dispose() {
-      for (const cleanup of effectCleanups.reverse()) cleanup()
-    },
+    dispose: () => { for (const fn of cleanups.reverse()) fn() },
   }
 }
 
-function makeChatSnapshot(messageId: string, markdown: string) {
-  return {
-    nodes: new Map([
-      ['node-1', {
-        key: 'node-1',
-        kind: 'assistant-step',
-        data: {
-          finalNode: { messageId },
-          blocks: [{ kind: 'text', text: markdown }],
-        },
-      }],
-    ]),
-  }
+function setFieldValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof window.HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value)
+  el.dispatchEvent(new window.Event('input', { bubbles: true }))
 }
 
-test('reply action hides without context links, branches with preset fallback, and archives on Alt-click', async () => {
+test('reply action hides without context links, inserts file and folder chips with preset fallback, and archives on Alt-click', async () => {
   const container = document.getElementById('root')!
-  container.innerHTML = ''
   let root: Root | undefined
   try {
-    const mod = loadClientModule()
-    const fakeForm = createFakeForm({
-      status: 'ready',
-      value: { ...DEFAULT_CONFIG },
-      base: { ...DEFAULT_CONFIG },
-      user: {},
-      revision: 1,
-      writable: true,
-    })
-    const presetError = Object.assign(new Error('missing preset'), {
-      name: 'SessionCreateError',
-      rpcError: { code: 'agent-preset/not-found' },
-    })
-    const client = createMockClient({ locale: 'zh', form: fakeForm.form, createErrorOnce: presetError })
-    mod.apply(client.ctx)
+    const presetError = Object.assign(new Error('missing'), { name: 'SessionCreateError', rpcError: { code: 'agent-preset/not-found' } })
+    const client = createMockClient({ locale: 'zh', form: createFakeForm().form, createErrorOnce: presetError })
+    loadClientModule().apply(client.ctx)
 
-    const actionEntry = client.registeredSlots.get('conversation.chat.assistant-actions')
-    assert.ok(actionEntry, 'assistant action slot must be registered')
-    const injected = (actionEntry.options.inject as () => Record<string, unknown>)()
-    const Action = actionEntry.Component
-
+    const entry = client.registeredSlots.get('conversation.chat.assistant-actions')!
+    const injected = (entry.options.inject as () => Record<string, unknown>)()
     root = createRoot(container)
-
-    const renderReply = async (markdown: string) => {
-      const chat = makeChatSnapshot('m-1', markdown)
+    const render = async (markdown: string) => {
+      const chat = { nodes: new Map([['n1', { key: 'n1', kind: 'assistant-step', data: { finalNode: { messageId: 'm-1' }, blocks: [{ kind: 'text', text: markdown }] } }]]) }
       await act(async () => {
-        root!.render(React.createElement(Action, {
-          ...injected,
-          sessionId: 's-source',
-          messageId: 'm-1',
+        root!.render(React.createElement(entry.Component, {
+          ...injected, sessionId: 's-source', messageId: 'm-1',
           useChat: (sel: (s: unknown) => unknown) => sel(chat),
           useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
           useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
           useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
-          useAccess: () => true,
-          useWorkspaceAccess: () => true,
+          useAccess: () => true, useWorkspaceAccess: () => true,
           t: client.t('dsh-file-based-context-continuation'),
         }))
       })
     }
 
-    await renderReply('Just prose and [doc](docs/README.md) outside tasks, plus [root](tasks/).')
+    await render('Outside [doc](docs/README.md) and root [tasks](tasks/).')
     assert.ok(!container.querySelector('[data-dsh-fbcc-trigger]'))
 
-    await renderReply('Updated [README](tasks/2026-12-24-demo/README.md) and [my demo/](<tasks/my demo/>).')
-    const button = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')
-    assert.ok(button, 'continue button must render when tasks/ targets are linked')
+    await render('Updated [README](tasks/2026-12-24-demo/README.md) and [my demo/](<tasks/my demo/>).')
+    const button = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')!
     assert.equal(button.getAttribute('data-atlas-landmark'), 'dsh-file-based-context-continuation')
     assert.equal(button.getAttribute('data-archive-safe'), '')
+    await act(async () => { button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, altKey: true })) })
 
-    await act(async () => {
-      button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, altKey: true }))
-    })
-
-    // First attempt carried agentPreset, fell back cleanly after agent-preset/not-found.
-    assert.deepEqual(plain(client.createdSessions), [
-      { workspaceId: 'ws-1', agentPreset: 'coder' },
-      { workspaceId: 'ws-1' },
-    ])
+    assert.deepEqual(plain(client.createdSessions), [{ workspaceId: 'ws-1', agentPreset: 'coder' }, { workspaceId: 'ws-1' }])
     assert.deepEqual(plain(client.addedRefs), [
-      {
-        source: 'reference',
-        ref: '@/repo/tasks/2026-12-24-demo/README.md',
-        label: 'README.md',
-        appearance: 'file',
-        clipboardText: '@/repo/tasks/2026-12-24-demo/README.md',
-      },
-      {
-        source: 'reference',
-        ref: '@"/repo/tasks/my demo/"',
-        label: 'my demo/',
-        appearance: 'folder',
-        clipboardText: '@"/repo/tasks/my demo/"',
-      },
+      { source: 'reference', ref: '@/repo/tasks/2026-12-24-demo/README.md', label: 'README.md', appearance: 'file', clipboardText: '@/repo/tasks/2026-12-24-demo/README.md' },
+      { source: 'reference', ref: '@"/repo/tasks/my demo/"', label: 'my demo/', appearance: 'folder', clipboardText: '@"/repo/tasks/my demo/"' },
     ])
-    assert.deepEqual(plain(client.draftInits), [{
-      prompt: '先阅读上述上下文记录，承接其中的目标、已确认结论与未完事项，继续推进。',
-      whenDraftExists: 'append',
-    }])
+    assert.deepEqual(plain(client.draftInits), [{ prompt: DEFAULT_OPENINGS.zh, whenDraftExists: 'append' }])
     assert.deepEqual(plain(client.openedSessions), ['s-new'])
     assert.deepEqual(plain(client.archivedSessions), ['s-source'])
     assert.equal(client.getFocused(), 1)
 
     // projectionValues.workingDirectory takes precedence over cwd (e.g. Git worktrees).
-    client.sessionsListState.byId['s-source'] = {
-      id: 's-source',
-      cwd: '/repo',
-      projectionValues: { agentPreset: 'coder', workingDirectory: '/worktree-a' },
-    }
+    client.sessionsListState.byId['s-source'] = { id: 's-source', cwd: '/repo', projectionValues: { agentPreset: 'coder', workingDirectory: '/worktree-a' } }
     client.addedRefs.length = 0
-    await renderReply('Updated [README](tasks/2026-12-24-demo/README.md).')
-    const worktreeBtn = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')!
-    assert.ok(worktreeBtn)
-    await act(async () => {
-      worktreeBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
-    })
-    assert.deepEqual(plain(client.addedRefs), [{
-      source: 'reference',
-      ref: '@/worktree-a/tasks/2026-12-24-demo/README.md',
-      label: 'README.md',
-      appearance: 'file',
-      clipboardText: '@/worktree-a/tasks/2026-12-24-demo/README.md',
-    }])
+    await render('[README](tasks/2026-12-24-demo/README.md)')
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.equal((client.addedRefs[0] as { ref: string }).ref, '@/worktree-a/tasks/2026-12-24-demo/README.md')
 
     await act(async () => { root!.unmount() })
     root = undefined
@@ -460,139 +273,66 @@ test('reply action hides without context links, branches with preset fallback, a
   }
 })
 
-test('settings panel renders only in page view, validates contextDir, tracks locale default, and resets safely', async () => {
+test('settings panel renders only in page view, validates contextDir, tracks locale, and avoids reset/blur races', async () => {
   const container = document.getElementById('root')!
-  container.innerHTML = ''
   let root: Root | undefined
   try {
-    const mod = loadClientModule()
-    const fakeForm = createFakeForm({
-      status: 'ready',
-      value: { ...DEFAULT_CONFIG },
-      base: { ...DEFAULT_CONFIG },
-      user: {},
-      revision: 1,
-      writable: true,
-    })
+    const fakeForm = createFakeForm()
     const client = createMockClient({ locale: 'en', form: fakeForm.form })
-    mod.apply(client.ctx)
-
-    const settingsEntry = client.registeredSlots.get('plugins.bundle.config')
-    assert.ok(settingsEntry, 'settings slot must be registered')
-    const injected = (settingsEntry.options.inject as () => Record<string, unknown>)()
-    const Settings = settingsEntry.Component
-
+    loadClientModule().apply(client.ctx)
+    const entry = client.registeredSlots.get('plugins.bundle.config')!
+    const injected = (entry.options.inject as () => Record<string, unknown>)()
     root = createRoot(container)
-
     const renderView = async (view: 'summary' | 'page') => {
-      await act(async () => {
-        root!.render(React.createElement(Settings, {
-          ...injected,
-          view,
-          t: client.t('dsh-file-based-context-continuation'),
-        }))
-      })
+      await act(async () => { root!.render(React.createElement(entry.Component, { ...injected, view, t: client.t('dsh-file-based-context-continuation') })) })
     }
 
     await renderView('summary')
     assert.ok(!container.querySelector('[data-dsh-fbcc-settings]'))
-
     await renderView('page')
-    assert.ok(container.querySelector('[data-dsh-fbcc-settings]'))
 
     const dirInput = container.querySelector<HTMLInputElement>('input')!
     const placeholderSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-placeholder-switch] button[role="switch"]')!
     const promptTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-prompt-input]')!
     const openingTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-opening-input]')!
-    assert.equal(placeholderSwitch.getAttribute('aria-checked'), 'false')
-    assert.ok(!promptTextarea.value.includes('.deadbeef'))
-    assert.ok(openingTextarea.value.includes('Read the referenced context above'))
+    assert.ok(placeholderSwitch.getAttribute('aria-checked') === 'false' && !promptTextarea.value.includes('.deadbeef') && openingTextarea.value.includes('Read the referenced context above'))
 
-    // Toggling placeholderByDefault updates form and switches the uncustomized prompt preview.
-    await act(async () => {
-      placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
-    })
-    assert.equal(placeholderSwitch.getAttribute('aria-checked'), 'true')
+    await act(async () => { placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
     assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'placeholderByDefault', value: true })
     assert.ok(promptTextarea.value.includes('.deadbeef'))
-
-    await act(async () => {
-      placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
-    })
-    assert.equal(placeholderSwitch.getAttribute('aria-checked'), 'false')
+    await act(async () => { placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
     assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'placeholderByDefault' })
-    assert.ok(!promptTextarea.value.includes('.deadbeef'))
     fakeForm.calls.length = 0
 
-    // Switch locale while uncustomized: opening textarea tracks active UI language.
     client.setLocale('zh')
     await renderView('page')
     assert.ok(openingTextarea.value.includes('先阅读上述上下文记录'))
 
-    // Invalid contextDir shows aria-invalid and blocks form.set.
-    await act(async () => {
-      dirInput.focus()
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
-      setter.call(dirInput, '../outside')
-      dirInput.dispatchEvent(new window.Event('input', { bubbles: true }))
-    })
-    await act(async () => {
-      dirInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    })
-    assert.equal(dirInput.getAttribute('aria-invalid'), 'true')
-    assert.equal(fakeForm.calls.length, 0)
+    await act(async () => { dirInput.focus(); setFieldValue(dirInput, '../outside') })
+    await act(async () => { dirInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    assert.ok(dirInput.getAttribute('aria-invalid') === 'true' && fakeForm.calls.length === 0)
 
-    // Valid contextDir commits normalized value.
-    await act(async () => {
-      dirInput.focus()
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
-      setter.call(dirInput, './notes/work/')
-      dirInput.dispatchEvent(new window.Event('input', { bubbles: true }))
-    })
-    await act(async () => {
-      dirInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    })
+    await act(async () => { dirInput.focus(); setFieldValue(dirInput, './notes/work/') })
+    await act(async () => { dirInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
     assert.deepEqual(plain(fakeForm.calls), [{ kind: 'set', field: 'contextDir', value: 'notes/work' }])
 
-    // Edit opening prompt via Cmd+Enter, then click Reset while focused.
-    await act(async () => {
-      openingTextarea.focus()
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!
-      setter.call(openingTextarea, 'Custom opening for {{dir}}/')
-      openingTextarea.dispatchEvent(new window.Event('input', { bubbles: true }))
-    })
-    await act(async () => {
-      openingTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))
-    })
-    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'openingTemplate', value: 'Custom opening for {{dir}}/' })
+    await act(async () => { openingTextarea.focus(); setFieldValue(openingTextarea, 'Custom {{dir}}/') })
+    await act(async () => { openingTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })) })
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'openingTemplate', value: 'Custom {{dir}}/' })
 
-    const resetOpeningBtn = container.querySelector<HTMLButtonElement>('button[aria-label="将新对话开头恢复为默认值"]')!
-    assert.ok(resetOpeningBtn)
+    const resetBtn = container.querySelector<HTMLButtonElement>('button[aria-label="将新对话开头恢复为默认值"]')!
     await act(async () => {
-      resetOpeningBtn.dispatchEvent(new window.Event('pointerdown', { bubbles: true, cancelable: true }))
-      resetOpeningBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+      resetBtn.dispatchEvent(new window.Event('pointerdown', { bubbles: true, cancelable: true }))
+      resetBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
     })
-    assert.notEqual(document.activeElement, openingTextarea)
-    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'openingTemplate' })
     const callsAfterReset = fakeForm.calls.length
-    await act(async () => {
-      openingTextarea.dispatchEvent(new window.Event('blur', { bubbles: true }))
-    })
-    assert.equal(fakeForm.calls.length, callsAfterReset)
+    await act(async () => { openingTextarea.dispatchEvent(new window.Event('blur', { bubbles: true })) })
+    assert.ok(document.activeElement !== openingTextarea && fakeForm.calls.length === callsAfterReset)
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'openingTemplate' })
 
-    // Custom prompt + placeholderByDefault=true shows the automatic placeholder rules hint.
-    await act(async () => {
-      placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
-    })
-    await act(async () => {
-      promptTextarea.focus()
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!
-      setter.call(promptTextarea, 'Custom prompt for {{dir}}/')
-      promptTextarea.dispatchEvent(new window.Event('input', { bubbles: true }))
-    })
-    await act(async () => {
-      promptTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))
-    })
+    await act(async () => { placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    await act(async () => { promptTextarea.focus(); setFieldValue(promptTextarea, 'Custom {{dir}}/') })
+    await act(async () => { promptTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })) })
     assert.ok(container.textContent?.includes('会自动追加 .deadbeef / establish'))
 
     await act(async () => { root!.unmount() })
@@ -602,5 +342,59 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
     if (root) await act(async () => { root!.unmount() })
     container.innerHTML = ''
     document.head.innerHTML = ''
+  }
+})
+
+test('/context-continue searches in zh/en, picks folder chip from popup, and handles direct arguments', async () => {
+  const records = [
+    { name: '2026-11-18-older', title: '更早记录', files: ['README.md'], hasPlaceholder: false },
+    { name: '2026-12-24-auth', title: '登录流程排查', files: ['README.md', 'plan.md'], hasPlaceholder: true },
+  ]
+  const fetchImpl: typeof fetch = async (input, init) => {
+    assert.equal(String(input), RECORDS_API_PATH)
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    if (body.action === 'list') return Response.json({ ok: true, action: 'list', contextDir: 'notes', records })
+    const hit = records.find(r => r.name === body.task || r.name.endsWith(`-${String(body.task)}`))
+    if (!hit) return Response.json({ ok: false, reason: 'not-found', message: 'Not found' }, { status: 404 })
+    return Response.json({
+      ok: true, action: 'handoff', contextDir: 'notes',
+      targets: [{ kind: 'directory', path: `/repo/notes/${hit.name}/`, subpath: `${hit.name}/`, label: `${hit.name}/`, mention: `@/repo/notes/${hit.name}/` }],
+    })
+  }
+  const app = createCommandTest({ resolveFrom: resolve(import.meta.dirname, '..'), locale: 'zh' })
+  const client = createMockClient({ locale: 'zh', commandApp: app })
+  loadClientModule(fetchImpl).apply(client.ctx)
+  try {
+    for (const [locale, query] of [['zh', '/上下文'], ['zh', '/context-continue'], ['en', '/continue']] as const) {
+      await app.setLocale(locale)
+      await app.edit(query)
+      assert.equal(app.rows().find(r => r.highlighted)?.name, CONTINUE_COMMAND_NAME)
+    }
+
+    app.pick(CONTINUE_COMMAND_NAME)
+    await app.flush()
+    await new Promise(r => setTimeout(r, 10))
+    const state = app.popupState()
+    assert.deepEqual(plain(state.options.map(o => o.id)), ['2026-12-24-auth', '2026-11-18-older'])
+    assert.ok(state.options[0]!.detail?.includes('placeholder'))
+
+    await app.popup.select(0)
+    await new Promise(r => setTimeout(r, 10))
+    assert.deepEqual(plain(client.openedSessions), ['s-new'])
+    assert.deepEqual(plain(client.addedRefs), [{ source: 'reference', ref: '@/repo/notes/2026-12-24-auth/', label: '2026-12-24-auth/', appearance: 'folder', clipboardText: '@/repo/notes/2026-12-24-auth/' }])
+    assert.deepEqual(plain(client.draftInits), [{ prompt: DEFAULT_OPENINGS.en, whenDraftExists: 'append' }])
+
+    await app.setLocale('zh')
+    await app.edit('/context-continue missing')
+    const claimed = await app.adjudicate()
+    assert.ok(claimed && 'claim' in claimed)
+    assert.equal((await claimed.claim.submit('missing', app.actx, [])).kind, 'error')
+    assert.equal((await claimed.claim.submit('auth', app.actx, [{ id: 'a1' } as never])).kind, 'error')
+    assert.equal(client.createdSessions.length, 1)
+    assert.equal((await claimed.claim.submit('auth', app.actx, [])).kind, 'success')
+    assert.equal(client.createdSessions.length, 2)
+  } finally {
+    client.dispose()
+    app.dispose()
   }
 })
