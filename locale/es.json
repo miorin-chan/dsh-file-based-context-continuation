@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Continuación de contexto por archivos",
-    "description": "Indica al modelo que guarde el progreso en una carpeta designada y cite esos archivos; añade un botón bajo la respuesta y /context-continue para abrir una nueva sesión con dichos archivos y un inicio prellenado."
+    "description": "Indica al modelo que guarde el progreso en una carpeta designada y cite archivos o subcarpetas; añade un botón bajo la respuesta y /context-continue para abrir una nueva sesión con esas rutas y un inicio prellenado."
   }
 }

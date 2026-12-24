@@ -3,9 +3,10 @@
  *
  * Contributes:
  * 1. `conversation.chat.assistant-actions` button (`order: 32`) shown only when
- *    a finalized reply links at least one file inside the configured context
- *    folder. Clicking creates a fresh session prefilled with those `@file`
- *    references and the configured (or localized default) opening prompt.
+ *    a finalized reply links at least one file or trailing-slash directory inside
+ *    the configured context folder. Clicking creates a fresh session prefilled
+ *    with those native `@file` / `@folder/` references and the configured (or
+ *    localized default) opening prompt.
  * 2. `plugins.bundle.config` settings panel for `contextDir`, `promptTemplate`,
  *    and `openingTemplate`.
  */
@@ -31,15 +32,15 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import {
   DEFAULT_CONFIG,
   extractAssistantMarkdown,
-  extractContextFiles,
+  extractContextTargets,
   hasUserOverride,
   normalizeContextDir,
   resolveOpeningText,
   type ContextContinuationConfig,
-  type MatchedContextFile,
+  type MatchedContextTarget,
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
-import { createContinueFromContextFilesAction, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
+import { createContinueFromContextAction, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
 import { registerContextContinueCommand, type ConfigMirrorSnapshot } from './commands.js'
 import { ContextContinueIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
@@ -130,9 +131,9 @@ function assistantMarkdownOf(
   return ''
 }
 
-function formatTooltipFiles(files: readonly MatchedContextFile[]): string {
-  const shown = files.slice(0, 3).map(file => file.label)
-  return files.length > 3 ? `${shown.join(', ')}…` : shown.join(', ')
+function formatTooltipTargets(targets: readonly MatchedContextTarget[]): string {
+  const shown = targets.slice(0, 3).map(target => target.label)
+  return targets.length > 3 ? `${shown.join(', ')}…` : shown.join(', ')
 }
 
 interface ActionInjected {
@@ -140,21 +141,21 @@ interface ActionInjected {
     readonly subscribe: (listener: () => void) => () => void
     readonly getSnapshot: () => ConfigMirrorSnapshot
   }
-  readonly continueFromContext: ReturnType<typeof createContinueFromContextFilesAction>
+  readonly continueFromContext: ReturnType<typeof createContinueFromContextAction>
 }
 
 type ActionProps = PropsRuntime<typeof ASSISTANT_ACTIONS_SLOT> & PropsLocale<typeof namespace> & ActionInjected
 
 function ContinueButton({
   sessionId,
-  files,
+  targets,
   config,
   canArchive,
   continueFromContext,
   t,
 }: {
   readonly sessionId: SessionId
-  readonly files: readonly MatchedContextFile[]
+  readonly targets: readonly MatchedContextTarget[]
   readonly config: ConfigMirrorSnapshot
   readonly canArchive: boolean
   readonly continueFromContext: ActionInjected['continueFromContext']
@@ -168,9 +169,9 @@ function ContinueButton({
   }, [])
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform)
-  const summary = files.length === 1
-    ? t('actionTooltipSingle', { file: files[0]!.label })
-    : t('actionTooltipMany', { n: files.length, files: formatTooltipFiles(files) })
+  const summary = targets.length === 1
+    ? t('actionTooltipSingle', { target: targets[0]!.label })
+    : t('actionTooltipMany', { n: targets.length, targets: formatTooltipTargets(targets) })
   const tooltipLabel = canArchive
     ? `${summary} · ${t('archiveHint', { key: isMac ? '⌥' : 'Alt' })}`
     : summary
@@ -199,7 +200,7 @@ function ContinueButton({
           try {
             await continueFromContext({
               sourceSessionId: sessionId,
-              files,
+              targets,
               openingText,
               archiveSource: shouldArchiveOnClick(event, canArchive),
               continueFailedText: t('continueFailed'),
@@ -254,18 +255,18 @@ function ContextContinueAction(props: ActionProps): ReactNode {
   const canArchive = useAccess('workspace/archiveSession') && !archived
   const cwd = useSessions(list => sessionWorkingDirectory(list, sessionId, workspace?.path))
 
-  const files = useMemo(
-    () => extractContextFiles({ markdown, contextDir: config.contextDir, cwd }),
+  const targets = useMemo(
+    () => extractContextTargets({ markdown, contextDir: config.contextDir, cwd }),
     [markdown, config.contextDir, cwd],
   )
 
   if (subagent !== null && subagent.address.mode !== 'continuable') return null
-  if (files.length === 0) return null
+  if (targets.length === 0) return null
 
   const button = (
     <ContinueButton
       sessionId={sessionId}
-      files={files}
+      targets={targets}
       config={config}
       canArchive={canArchive}
       continueFromContext={continueFromContext}
@@ -349,7 +350,7 @@ export function apply(ctx: Context): void {
 
   const actionLifetime = new AbortController()
   ctx.effect(() => () => { actionLifetime.abort() }, `${ENTRY_ID}: action lifetime`)
-  const continueFromContext = createContinueFromContextFilesAction(ctx, actionLifetime.signal)
+  const continueFromContext = createContinueFromContextAction(ctx, actionLifetime.signal)
 
   ctx.effect(() => ctx.slots.inject(ASSISTANT_ACTIONS_SLOT, () => ctx.slots.register({
     name: ASSISTANT_ACTIONS_SLOT,

@@ -386,12 +386,12 @@ test('reply action hides without context links, branches with preset fallback, a
       })
     }
 
-    await renderReply('Just prose and [doc](docs/README.md) outside tasks.')
+    await renderReply('Just prose and [doc](docs/README.md) outside tasks, plus [root](tasks/).')
     assert.ok(!container.querySelector('[data-dsh-fbcc-trigger]'))
 
-    await renderReply('Updated [README](tasks/2026-12-24-demo/README.md) and [plan](<tasks/my demo/plan.md>).')
+    await renderReply('Updated [README](tasks/2026-12-24-demo/README.md) and [my demo/](<tasks/my demo/>).')
     const button = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')
-    assert.ok(button, 'continue button must render when tasks/ files are linked')
+    assert.ok(button, 'continue button must render when tasks/ targets are linked')
     assert.equal(button.getAttribute('data-atlas-landmark'), 'dsh-file-based-context-continuation')
     assert.equal(button.getAttribute('data-archive-safe'), '')
 
@@ -414,14 +414,14 @@ test('reply action hides without context links, branches with preset fallback, a
       },
       {
         source: 'reference',
-        ref: '@"/repo/tasks/my demo/plan.md"',
-        label: 'plan.md',
-        appearance: 'file',
-        clipboardText: '@"/repo/tasks/my demo/plan.md"',
+        ref: '@"/repo/tasks/my demo/"',
+        label: 'my demo/',
+        appearance: 'folder',
+        clipboardText: '@"/repo/tasks/my demo/"',
       },
     ])
     assert.deepEqual(plain(client.draftInits), [{
-      prompt: '先阅读上述上下文文件，承接其中的目标、已确认结论与未完事项，继续推进。',
+      prompt: '先阅读上述上下文记录，承接其中的目标、已确认结论与未完事项，继续推进。',
       whenDraftExists: 'append',
     }])
     assert.deepEqual(plain(client.openedSessions), ['s-new'])
@@ -506,7 +506,7 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
     const openingTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-opening-input]')!
     assert.equal(placeholderSwitch.getAttribute('aria-checked'), 'false')
     assert.ok(!promptTextarea.value.includes('.deadbeef'))
-    assert.ok(openingTextarea.value.includes('Read the referenced context files'))
+    assert.ok(openingTextarea.value.includes('Read the referenced context above'))
 
     // Toggling placeholderByDefault updates form and switches the uncustomized prompt preview.
     await act(async () => {
@@ -527,7 +527,7 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
     // Switch locale while uncustomized: opening textarea tracks active UI language.
     client.setLocale('zh')
     await renderView('page')
-    assert.ok(openingTextarea.value.includes('先阅读上述上下文文件'))
+    assert.ok(openingTextarea.value.includes('先阅读上述上下文记录'))
 
     // Invalid contextDir shows aria-invalid and blocks form.set.
     await act(async () => {

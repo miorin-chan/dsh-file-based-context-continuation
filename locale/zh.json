@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "文件化上下文接续",
-    "description": "提示模型把任务有效记录写入指定目录并在结尾引用，点击回复下方的按上下文文件接续按钮或运行 /context-continue，即可新建预填这些文件与开头的会话。",
+    "description": "提示模型把任务有效记录写入指定目录并在结尾引用文件或子目录，点击回复下方的按上下文接续按钮或运行 /context-continue，即可新建预填对应路径与开头的会话。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

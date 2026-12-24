@@ -11,9 +11,9 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { CommandUiContract, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { CommandClaim, InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { resolveOpeningText, type MatchedContextFile } from '@miorin/file-based-context-continuation/core'
+import { resolveOpeningText, type MatchedContextTarget } from '@miorin/file-based-context-continuation/core'
 import { CONTINUE_COMMAND_NAME, ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
-import type { createContinueFromContextFilesAction } from './continue.js'
+import type { createContinueFromContextAction } from './continue.js'
 import { ContextContinueIcon } from './icon.js'
 import { namespace } from './locales.js'
 
@@ -40,7 +40,7 @@ export interface ContextContinueCommandDeps {
   readonly inputTriggers: Pick<InputTriggerServiceContract, 'registerSource'>
   readonly effect: Context['effect']
   readonly getConfig: () => ConfigMirrorSnapshot
-  readonly continueFromContext: ReturnType<typeof createContinueFromContextFilesAction>
+  readonly continueFromContext: ReturnType<typeof createContinueFromContextAction>
   readonly fetchImpl?: typeof fetch
 }
 
@@ -53,9 +53,10 @@ function isRecordRow(value: unknown): value is RecordRow {
     && typeof (value as { hasPlaceholder?: unknown }).hasPlaceholder === 'boolean'
 }
 
-function isMatchedFile(value: unknown): value is MatchedContextFile {
+function isMatchedTarget(value: unknown): value is MatchedContextTarget {
   return typeof value === 'object'
     && value !== null
+    && ((value as { kind?: unknown }).kind === 'file' || (value as { kind?: unknown }).kind === 'directory')
     && typeof (value as { path?: unknown }).path === 'string'
     && typeof (value as { subpath?: unknown }).subpath === 'string'
     && typeof (value as { label?: unknown }).label === 'string'
@@ -129,8 +130,8 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
       if (data.reason === 'not-found') throw new Error(t('commandNotFound', { task }))
       throw new Error(t('commandLoadFailed'))
     }
-    const files = Array.isArray(data.files) ? data.files.filter(isMatchedFile) : []
-    if (files.length === 0) throw new Error(t('commandEmptyFiles'))
+    const targets = Array.isArray(data.targets) ? data.targets.filter(isMatchedTarget) : []
+    if (targets.length === 0) throw new Error(t('commandEmptyTargets'))
     const cfg = deps.getConfig()
     const openingText = resolveOpeningText({
       contextDir: typeof data.contextDir === 'string' ? data.contextDir : cfg.contextDir,
@@ -140,7 +141,7 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
     })
     const ok = await deps.continueFromContext({
       sourceSessionId: sessionId,
-      files,
+      targets,
       openingText,
       archiveSource: false,
       continueFailedText: t('continueFailed'),

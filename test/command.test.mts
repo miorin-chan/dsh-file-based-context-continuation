@@ -79,12 +79,13 @@ function makeHarness(options: {
         ok: true,
         action: 'handoff',
         contextDir: 'notes',
-        files: hit.files.map(rel => ({
-          path: `/repo/notes/${hit.name}/${rel}`,
-          subpath: `${hit.name}/${rel}`,
-          label: rel,
-          mention: `@/repo/notes/${hit.name}/${rel}`,
-        })),
+        targets: [{
+          kind: 'directory',
+          path: `/repo/notes/${hit.name}/`,
+          subpath: `${hit.name}/`,
+          label: `${hit.name}/`,
+          mention: `@/repo/notes/${hit.name}/`,
+        }],
       })
     }
     return Response.json({ ok: false, reason: 'invalid' }, { status: 400 })
@@ -191,7 +192,14 @@ test('/context-continue searches in zh/en, opens popup picker, and continues sel
     await new Promise(resolveTick => setTimeout(resolveTick, 10))
     assert.equal(h.createdSessions.length, 1, `popup state: ${JSON.stringify(h.app.popupState())}, fetchCalls: ${JSON.stringify(h.fetchCalls)}`)
     assert.deepEqual(h.openedSessions, ['s-new'])
-    assert.equal(h.addedRefs.length, 2)
+    assert.equal(h.addedRefs.length, 1)
+    assert.deepEqual(JSON.parse(JSON.stringify(h.addedRefs)), [{
+      source: 'reference',
+      ref: '@/repo/notes/2026-12-24-auth/',
+      label: '2026-12-24-auth/',
+      appearance: 'folder',
+      clipboardText: '@/repo/notes/2026-12-24-auth/',
+    }])
     assert.deepEqual(JSON.parse(JSON.stringify(h.draftInits)), [{ prompt: DEFAULT_OPENINGS.en, whenDraftExists: 'append' }])
   } finally {
     h.dispose()

@@ -1,8 +1,8 @@
 /**
  * Creates a fresh session in the same workspace (or cwd fallback), inserts
- * matched context files as native `@file` reference chips, appends the
- * opening prompt, switches to the new session, and optionally archives the
- * source session on Alt/Option-click.
+ * matched context targets as native `@file` or `@folder/` reference chips,
+ * appends the opening prompt, switches to the new session, and optionally
+ * archives the source session on Alt/Option-click.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -10,7 +10,7 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MatchedContextFile } from '@miorin/file-based-context-continuation/core'
+import type { MatchedContextTarget } from '@miorin/file-based-context-continuation/core'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -20,7 +20,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 
 export interface ContinueRequest {
   readonly sourceSessionId: SessionId
-  readonly files: readonly MatchedContextFile[]
+  readonly targets: readonly MatchedContextTarget[]
   readonly openingText: string
   readonly archiveSource: boolean
   readonly continueFailedText: string
@@ -58,7 +58,7 @@ export function shouldArchiveOnClick(
   return canArchive && event.altKey && !event.getModifierState?.('AltGraph')
 }
 
-export function createContinueFromContextFilesAction(ctx: Context, signal: AbortSignal) {
+export function createContinueFromContextAction(ctx: Context, signal: AbortSignal) {
   const notifyError = (sessionId: SessionId, message: string): void => {
     if (signal.aborted) return
     const binding = ctx.sessions.binding(sessionId)
@@ -68,7 +68,7 @@ export function createContinueFromContextFilesAction(ctx: Context, signal: Abort
   }
 
   return async (request: ContinueRequest): Promise<boolean> => {
-    if (signal.aborted || request.files.length === 0) return false
+    if (signal.aborted || request.targets.length === 0) return false
     const workspaces = ctx.workspaces.list.getSnapshot()
     const sessions = ctx.sessions.list.getSnapshot()
     const workspace = workspaces.items.find(item => item.sessionIds.includes(request.sourceSessionId))
@@ -102,16 +102,16 @@ export function createContinueFromContextFilesAction(ctx: Context, signal: Abort
     try {
       await ctx.sessions.using(targetId, { source: 'contextContinuation', connection: false, signal }, async (reference) => {
         signal.throwIfAborted()
-        const references: ReferenceInsert[] = request.files.map(file => ({
+        const references: ReferenceInsert[] = request.targets.map(target => ({
           source: 'reference',
-          ref: file.mention,
-          label: file.label,
-          appearance: 'file',
-          clipboardText: file.mention,
+          ref: target.mention,
+          label: target.label,
+          appearance: target.kind === 'directory' ? 'folder' : 'file',
+          clipboardText: target.mention,
         }))
         const input = ctx.conversation.input.for(reference.binding.ctx)
         if (!input.addReferences(references)) {
-          throw new Error('Could not insert context file references into the new draft')
+          throw new Error('Could not insert context references into the new draft')
         }
         if (request.openingText !== '') {
           const result = ctx.conversation.input.requestDraftInitialization(reference.binding, {

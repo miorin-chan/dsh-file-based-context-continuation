@@ -3,7 +3,7 @@
 Prompts the model to maintain durable working records in a designated folder (default `tasks`),
 exposes a root-agent `context_records` lifecycle tool for any configured folder,
 and provides both a reply action button and a `/context-continue` slash command to open a fresh session prefilled
-with those `@file` references and an opening prompt.
+with native `@file` / `@folder/` path references (never inlining file contents) and an opening prompt.
 
 See [DESIGN.md](DESIGN.md) for product goals and acceptance criteria,
 and [docs/README.md](docs/README.md) for the documentation index.
@@ -22,10 +22,12 @@ in [`@miorin/file-based-context-continuation`](../../packages/file-based-context
 - **Mechanical Markdown link matching**: Scans finalized replies for inline links,
   angle-bracket destinations, reference-style links, `file://` URIs, percent-encoded paths,
   and `#L` / `:line` suffixes while ignoring code fences, inline code spans, image embeds,
-  trailing-slash directories, URLs, sibling prefixes (such as `tasks-old/` or `archive/tasks/`), and `..` escapes.
-- **One-click reply continuation & `/context-continue` command**: Click the **Continue from context files** button
+  the `contextDir` root itself, URLs, sibling prefixes (such as `tasks-old/` or `archive/tasks/`), and `..` escapes.
+  Specific file links become `file` chips; trailing-slash subdirectory links become `folder` chips.
+- **One-click reply continuation & `/context-continue` command**: Click the **Continue from context** button
   on a reply or run `/context-continue` (picker or `/context-continue <record-or-slug>`)
-  to create a new session in the same workspace, insert deduplicated `@file` references in first-seen order,
+  to create a new session in the same workspace, insert deduplicated `@file` / `@folder/` references
+  in first-seen order (record handoff prefills the single record directory `@<dir>/<record>/`),
   append the opening prompt, and focus the composer without sending.
 - **Optional archive gesture**: Hold `⌥` / `Alt` while clicking the reply button to archive the source session
   after switching.
@@ -39,7 +41,7 @@ Open the plugin detail page in DSH to edit the four live settings (changes apply
 | Context folder | `tasks` | Workspace-relative, nested, POSIX absolute, or Windows drive path. Rejects roots, `..` traversal, quotes, and control characters. |
 | Start new records as placeholders | Off (`false`) | Opt-in `.deadbeef` workflow. When enabled, `context_records` `create` writes `.deadbeef` by default and the built-in prompt switches to placeholder/promotion guidance. |
 | Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. While placeholder mode is on, non-empty custom templates without `{{lifecycle}}` or `.deadbeef` append the placeholder rules automatically. Leave blank to pause prompt injection while keeping the reply action and command. |
-| New chat opening | Active UI language default | Prefilled after `@file` chips and supports `{{dir}}`. Leave blank to prefill file references only; reset to track the interface language again. |
+| New chat opening | Active UI language default | Prefilled after `@file` / `@folder/` chips and supports `{{dir}}`. Leave blank to prefill path references only; reset to track the interface language again. |
 
 ## Limitations
 

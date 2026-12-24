@@ -101,7 +101,7 @@ export function registerContextRecordsRoute(
           ok: true,
           action: 'handoff',
           contextDir: target.contextDir,
-          files: target.files,
+          targets: target.targets,
         })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Prompts the model to record task progress in a designated folder and cite those files; adds a reply action and /context-continue command to continue in a prefilled new session.",
+  "description": "Prompts the model to record task progress in a designated folder and cite those paths; adds a reply action and /context-continue command to continue in a prefilled new session.",
   "type": "module",
   "keywords": [
     "deepseek-harness",

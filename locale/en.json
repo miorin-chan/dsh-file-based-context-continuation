@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "File-based context continuation",
-    "description": "Prompts the model to record task progress in a designated folder and cite those files; adds a reply action and /context-continue command to start a new session with them and an opening prompt prefilled.",
+    "description": "Prompts the model to record task progress in a designated folder and cite those files or subdirectories; adds a reply action and /context-continue command to start a new session with those paths and an opening prompt prefilled.",
     "detail": "docs/DETAIL.md"
   }
 }

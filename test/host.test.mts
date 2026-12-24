@@ -433,7 +433,13 @@ test('records owner route serves list and handoff and rejects invalid or exclude
     const handoffRes = await post({ action: 'handoff', sessionId: 'session-1', task: 'demo' })
     assert.equal(handoffRes.status, 200)
     assert.equal(handoffRes.json.ok, true)
-    assert.deepEqual((handoffRes.json.files as { label: string }[]).map(f => f.label), ['README.md', 'plan.md'])
+    assert.deepEqual(handoffRes.json.targets, [{
+      kind: 'directory',
+      path: `${root}/records/2026-12-24-demo/`,
+      subpath: '2026-12-24-demo/',
+      label: '2026-12-24-demo/',
+      mention: `@${root}/records/2026-12-24-demo/`,
+    }])
 
     const missingTask = await post({ action: 'handoff', sessionId: 'session-1', task: 'unknown' })
     assert.equal(missingTask.status, 404)
