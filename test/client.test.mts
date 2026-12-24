@@ -88,8 +88,24 @@ function loadClientModule() {
       ({ size: _s, ...rest }, ref) => React.createElement('input', { ...rest, ref }),
     ),
     StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
+    Switch: ({ checked, onChange, label, disabled, describedBy }: {
+      checked: boolean
+      onChange: (next: boolean) => void
+      label: string
+      disabled?: boolean
+      describedBy?: string
+    }) => React.createElement('button', {
+      type: 'button',
+      role: 'switch',
+      'aria-checked': checked,
+      'aria-label': label,
+      'aria-describedby': describedBy,
+      disabled,
+      onClick: () => onChange(!checked),
+    }),
     IconContextInjectionOutlineMedium: () => React.createElement('svg', { 'data-icon': 'context' }),
     IconFolderOpenOutlineMedium: () => React.createElement('svg', { 'data-icon': 'folder' }),
+    IconListPenOutlineMedium: () => React.createElement('svg', { 'data-icon': 'placeholder' }),
     IconNewChatOutlineMedium: () => React.createElement('svg', { 'data-icon': 'new-chat' }),
     IconRefreshOutlineRegular: () => React.createElement('svg', { 'data-icon': 'refresh' }),
   }
@@ -485,8 +501,28 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
     assert.ok(container.querySelector('[data-dsh-fbcc-settings]'))
 
     const dirInput = container.querySelector<HTMLInputElement>('input')!
+    const placeholderSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-placeholder-switch] button[role="switch"]')!
+    const promptTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-prompt-input]')!
     const openingTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-opening-input]')!
+    assert.equal(placeholderSwitch.getAttribute('aria-checked'), 'false')
+    assert.ok(!promptTextarea.value.includes('.deadbeef'))
     assert.ok(openingTextarea.value.includes('Read the referenced context files'))
+
+    // Toggling placeholderByDefault updates form and switches the uncustomized prompt preview.
+    await act(async () => {
+      placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    })
+    assert.equal(placeholderSwitch.getAttribute('aria-checked'), 'true')
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'placeholderByDefault', value: true })
+    assert.ok(promptTextarea.value.includes('.deadbeef'))
+
+    await act(async () => {
+      placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    })
+    assert.equal(placeholderSwitch.getAttribute('aria-checked'), 'false')
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'placeholderByDefault' })
+    assert.ok(!promptTextarea.value.includes('.deadbeef'))
+    fakeForm.calls.length = 0
 
     // Switch locale while uncustomized: opening textarea tracks active UI language.
     client.setLocale('zh')

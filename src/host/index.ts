@@ -16,7 +16,7 @@ import type { AssembleContext, PromptSectionOrderName } from '@deepseek-ai/dsh-s
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-working-directory'
-// Bundled from @deepseek-ai/schemastery 3.20.2-alpha.3, src/index.ts (object, string).
+// Bundled from @deepseek-ai/schemastery 3.20.2-alpha.3, src/index.ts (boolean, object, string).
 import z from '@deepseek-ai/schemastery'
 import {
   DEFAULT_CONFIG,
@@ -41,20 +41,24 @@ export const inject = ['systemPrompt']
 /** Live config fields exposed through DSH settings and `cordis.patch.yml`. */
 export interface HostConfig {
   readonly contextDir?: Volatile<string> | string
+  readonly placeholderByDefault?: Volatile<boolean> | boolean
   readonly promptTemplate?: Volatile<string> | string
   readonly openingTemplate?: Volatile<string> | string
 }
 
 export const Config = z.object({
   contextDir: z.string().default(DEFAULT_CONFIG.contextDir).volatile(),
+  placeholderByDefault: z.boolean().default(DEFAULT_CONFIG.placeholderByDefault).volatile(),
   promptTemplate: z.string().default(DEFAULT_CONFIG.promptTemplate).volatile(),
   openingTemplate: z.string().default(DEFAULT_CONFIG.openingTemplate).volatile(),
 })
 
-function readVolatile(field: Volatile<string> | string | undefined, fallback: string): string {
-  if (typeof field === 'string') return field
-  if (field !== undefined && typeof field.get === 'function') return field.get()
-  return fallback
+function readVolatile<T>(field: Volatile<T> | T | undefined, fallback: T): T {
+  if (field === undefined) return fallback
+  if (typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function') {
+    return field.get() as T
+  }
+  return field as T
 }
 
 /**
@@ -69,8 +73,12 @@ export function apply(ctx: Context, config?: HostConfig): void {
   const currentContextDir = (): string =>
     normalizeContextDir(readVolatile(config?.contextDir, DEFAULT_CONFIG.contextDir))
 
+  const currentPlaceholderByDefault = (): boolean =>
+    Boolean(readVolatile(config?.placeholderByDefault, DEFAULT_CONFIG.placeholderByDefault))
+
   const currentPromptText = (): string => resolvePromptText({
     contextDir: readVolatile(config?.contextDir, DEFAULT_CONFIG.contextDir),
+    placeholderByDefault: currentPlaceholderByDefault(),
     promptTemplate: readVolatile(config?.promptTemplate, DEFAULT_CONFIG.promptTemplate),
   })
 
@@ -96,6 +104,7 @@ export function apply(ctx: Context, config?: HostConfig): void {
   ctx.inject(['tools'], (scope) => {
     const tool = createContextRecordsTool({
       getContextDir: currentContextDir,
+      getPlaceholderByDefault: currentPlaceholderByDefault,
       getWorkingDirectory: () => scope.get('workingDirectory'),
       getSandboxPolicy: () => scope.get('sandboxPolicy'),
       getApproval: () => scope.get('approval'),

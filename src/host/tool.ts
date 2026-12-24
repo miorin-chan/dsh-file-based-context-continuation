@@ -46,6 +46,7 @@ export function isSubagentScope(scope: unknown): boolean {
 /** Structural dependencies injected into {@link createContextRecordsTool}. */
 export interface ContextRecordsToolDeps {
   readonly getContextDir: () => string
+  readonly getPlaceholderByDefault?: () => boolean
   readonly getWorkingDirectory: () => Pick<WorkingDirectoryService, 'ensure' | 'host'> | undefined
   readonly getSandboxPolicy: () => Pick<SandboxPolicyService, 'resolve'> | undefined
   readonly getApproval: () => Pick<ApprovalService, 'request'> | undefined
@@ -441,7 +442,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
                 slug: parsed.slug,
                 title: parsed.title,
                 date: parsed.date,
-                placeholder: parsed.placeholder,
+                placeholder: parsed.placeholder ?? deps.getPlaceholderByDefault?.() ?? false,
                 dryRun: parsed.dryRun,
               }),
             }

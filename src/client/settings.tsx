@@ -8,10 +8,12 @@ import {
   Button,
   IconContextInjectionOutlineMedium,
   IconFolderOpenOutlineMedium,
+  IconListPenOutlineMedium,
   IconNewChatOutlineMedium,
   IconRefreshOutlineRegular,
   Input,
   StateDot,
+  Switch,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
@@ -30,6 +32,7 @@ import {
 } from '@miorin/dsh-plugin-knobs-ui'
 import {
   DEFAULT_CONFIG,
+  builtinPromptTemplate,
   hasUserOverride,
   validateContextDir,
   type ContextDirError,
@@ -307,16 +310,23 @@ function SettingsFormBody({ form, t }: {
   const canEdit = status === 'ready' && writable
 
   const dirId = useId()
+  const placeholderDescId = useId()
   const dirInputRef = useRef<HTMLInputElement>(null)
   const skipDirBlurRef = useRef(false)
 
   const configuredDir = typeof value?.contextDir === 'string' ? value.contextDir : DEFAULT_CONFIG.contextDir
+  const configuredPlaceholder = typeof value?.placeholderByDefault === 'boolean'
+    ? value.placeholderByDefault
+    : DEFAULT_CONFIG.placeholderByDefault
   const configuredPrompt = typeof value?.promptTemplate === 'string' ? value.promptTemplate : DEFAULT_CONFIG.promptTemplate
   const configuredOpening = typeof value?.openingTemplate === 'string' ? value.openingTemplate : DEFAULT_CONFIG.openingTemplate
 
   const dirOverridden = hasUserOverride(user, 'contextDir')
   const promptOverridden = hasUserOverride(user, 'promptTemplate')
   const openingOverridden = hasUserOverride(user, 'openingTemplate')
+
+  const defaultPrompt = builtinPromptTemplate(configuredPlaceholder)
+  const effectivePrompt = promptOverridden ? configuredPrompt : defaultPrompt
 
   const defaultOpening = t('defaultOpening')
   const effectiveOpening = openingOverridden ? configuredOpening : defaultOpening
@@ -335,8 +345,21 @@ function SettingsFormBody({ form, t }: {
   const saveDir = useKnobSave<string | null>(next =>
     next === null ? form.unset('contextDir') : form.set('contextDir', next),
   )
+  const savePlaceholder = useKnobSave<boolean | null>(next =>
+    next === null ? form.unset('placeholderByDefault') : form.set('placeholderByDefault', next),
+  )
 
   const dirBusy = saveDir.pending !== undefined || status === 'loading'
+  const placeholderBusy = savePlaceholder.pending !== undefined || status === 'loading'
+  const placeholderFeedbackKey = knobsFeedbackKey({
+    status,
+    writable,
+    saving: savePlaceholder.pending !== undefined,
+    failed: savePlaceholder.failed,
+  })
+  const placeholderFeedback = placeholderFeedbackKey !== undefined
+    ? { id: `${placeholderDescId}-status`, text: t(placeholderFeedbackKey), tone: knobsFeedbackTone(placeholderFeedbackKey) }
+    : undefined
   const dirFeedbackKey = knobsFeedbackKey({
     status,
     writable,
@@ -435,13 +458,38 @@ function SettingsFormBody({ form, t }: {
         )}
       />
 
+      <KnobRow
+        aria-busy={placeholderBusy || undefined}
+        data-dsh-fbcc-placeholder-switch=""
+        icon={<IconListPenOutlineMedium size={16} />}
+        title={t('placeholderLabel')}
+        onTitleClick={canEdit ? () => {
+          void savePlaceholder.commit(configuredPlaceholder ? null : true)
+        } : undefined}
+        indicator={placeholderBusy ? <StateDot state="ongoing" size={12} /> : undefined}
+        description={t('placeholderDesc')}
+        descriptionId={placeholderDescId}
+        feedback={placeholderFeedback}
+        control={(
+          <Switch
+            checked={configuredPlaceholder}
+            disabled={!canEdit}
+            label={t('placeholderLabel')}
+            describedBy={`${placeholderDescId}${placeholderFeedback !== undefined ? ` ${placeholderFeedback.id}` : ''}`}
+            onChange={(next) => {
+              if (canEdit) void savePlaceholder.commit(next ? true : null)
+            }}
+          />
+        )}
+      />
+
       <TextareaKnobRow
         icon={<IconContextInjectionOutlineMedium size={16} />}
         title={t('promptLabel')}
         description={t('promptDesc')}
         hint={draft => (draft.trim() === '' ? t('promptDisabledHint') : undefined)}
-        effectiveValue={configuredPrompt}
-        resetValue={DEFAULT_CONFIG.promptTemplate}
+        effectiveValue={effectivePrompt}
+        resetValue={defaultPrompt}
         overridden={promptOverridden}
         canEdit={canEdit}
         status={status}

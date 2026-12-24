@@ -218,11 +218,14 @@ test('Host plugin registers section, disables auto settings page, skips subagent
   assert.deepEqual(inject, ['systemPrompt'])
   assert.ok(Config)
 
+  // Default placeholderByDefault=false omits .deadbeef and creates active records directly.
+  const placeholderFlag = makeVolatile(false)
   const dir = makeVolatile('tasks')
   const prompt = makeVolatile(DEFAULT_PROMPT_TEMPLATE)
   const opening = makeVolatile('')
   const config: HostConfig = {
     contextDir: dir.volatile,
+    placeholderByDefault: placeholderFlag.volatile,
     promptTemplate: prompt.volatile,
     openingTemplate: opening.volatile,
   }
@@ -262,10 +265,16 @@ test('Host plugin registers section, disables auto settings page, skips subagent
   host.fire('loader/volatile-update')
   assert.deepEqual(host.emitted, ['system-prompt/change'])
   assert.ok(render({}).includes('notes/active/'))
+  assert.ok(!render({}).includes('.deadbeef'))
+
+  placeholderFlag.set(true)
+  host.fire('loader/volatile-update')
+  assert.deepEqual(host.emitted, ['system-prompt/change', 'system-prompt/change'])
+  assert.ok(render({}).includes('.deadbeef'))
 
   prompt.set('   ')
   host.fire('loader/volatile-update')
-  assert.deepEqual(host.emitted, ['system-prompt/change', 'system-prompt/change'])
+  assert.deepEqual(host.emitted, ['system-prompt/change', 'system-prompt/change', 'system-prompt/change'])
   assert.equal(render({}), '')
 
   // Unloading disposes section registration.
@@ -279,8 +288,9 @@ test('context_records tool supports full lifecycle across live contextDir change
   const externalCtx = join(externalBase, 'vault-context')
   try {
     const dir = makeVolatile('docs/context')
+    const placeholderFlag = makeVolatile(false)
     const host = createMockHost({ sessionCwd: root, sandboxMode: 'workspace-write', approvalOutcome: 'rejected' })
-    apply(host.ctx, { contextDir: dir.volatile })
+    apply(host.ctx, { contextDir: dir.volatile, placeholderByDefault: placeholderFlag.volatile })
 
     assert.equal(host.toolRegistries.length, 1)
     const registry = host.toolRegistries[0]!
@@ -316,6 +326,20 @@ test('context_records tool supports full lifecycle across live contextDir change
     assert.equal(archived.ok, true)
     assert.equal(archived.destination, 'archive/docs/context/2026/2026-12-24-alpha')
     assert.equal(existsSync(join(root, 'archive', 'docs', 'context', '2026', '2026-12-24-alpha', 'README.md')), true)
+
+    // Default placeholderByDefault=false creates active records; toggling it to true defaults to .deadbeef.
+    const defaultActive = await tool.execute({ action: 'create', slug: 'default-active', date: '2026-12-24' }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(defaultActive.ok, true)
+    assert.equal(defaultActive.placeholderPath, undefined)
+
+    placeholderFlag.set(true)
+    const defaultPlaceholder = await tool.execute({ action: 'create', slug: 'default-stub', date: '2026-12-24' }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(defaultPlaceholder.ok, true)
+    assert.equal(defaultPlaceholder.placeholderPath, 'docs/context/2026-12-24-default-stub/.deadbeef')
+
+    const explicitOverride = await tool.execute({ action: 'create', slug: 'override-active', date: '2026-12-24', placeholder: false }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(explicitOverride.ok, true)
+    assert.equal(explicitOverride.placeholderPath, undefined)
 
     // Switching volatile contextDir to an external absolute directory requires approval under workspace-write.
     dir.set(externalCtx)
