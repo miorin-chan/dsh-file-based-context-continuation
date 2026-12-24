@@ -12,14 +12,13 @@
 
 - **默认承接 `tasks/` 工作流**：无需自定义即可开箱使用，贴合 `tasks/YYYY-MM-DD-<slug>/README.md` 的记录习惯，
   并自动复用工作区既有模板。
-- **仅对根会话注入提示词与 `context_records` 工具**：在本地宿主的根会话注册系统提示词段落与 `context_records`
-  工具（`list` / `create` / `establish` / `archive` / `audit`），自动跳过子智能体（`subagent`）。
-  写操作按 `sandboxPolicy` 校验所有受影响目录，
-  在 `read-only` 或外部绝对 `contextDir` 越出可写根目录时通过 `approval` 请求单次授权。
-- **机械式 Markdown 链接匹配**：解析行内链接、尖括号路径、引用式链接、`file://` URI、
-  百分号编码以及 `#L` / `:line` 行号后缀；自动跳过代码块、行内代码、图片嵌入、`contextDir` 根目录本身、
-  外部 URL、越界 `..` 路径及相似前缀（如 `tasks-old/`、`archive/tasks/`）。
-  具体文件链接生成 `file` 芯片，带尾斜杠的子目录链接生成 `folder` 芯片。
+- **严格限定本地根会话**：提示词注入、`context_records` 工具、
+  回复接续按钮与 `/context-continue` 命令均仅限本地执行宿主的根会话（排除全部子智能体与远程执行宿主）。
+- **尾簇匹配与点击时宿主核验**：按钮显隐零 RPC 且默认只扫描回复末尾连续引用块（跳过正文过程里的无关历史链接）；
+  点击时通过同源路由调用 `wd.ensure` 与磁盘 `statSync` 核验，自动把漏写尾斜杠的目录链接升级为带 `/` 的 `folder` 芯片。
+- **类型化实时配置**：
+  `prompt` 与 `opening` 以 `{ mode: 'builtin' | 'disabled' | 'custom', template? }` 可辨识联合持久化，
+彻底告别用空串和内置文本比对猜状态。
 - **一键接续按钮与 `/context-continue` 命令**：点击回复动作栏的**按上下文接续**按钮，
   或使用 `/context-continue`（选择器及 `/context-continue <记录名或短名>`），即可在同工作区创建新会话并插入去重后
   的 `@file` / `@folder/` 原子引用（按记录接续预填单个目录路径 `@<dir>/<record>/`）与开头提示，聚焦输入框且不自动发送。

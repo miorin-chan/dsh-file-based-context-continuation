@@ -34,9 +34,11 @@ import {
   DEFAULT_CONFIG,
   builtinPromptTemplate,
   hasUserOverride,
+  normalizeTemplateConfig,
   validateContextDir,
   type ContextDirError,
   type ContextContinuationConfig,
+  type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
 import type { LabelKey } from './locales.js'
@@ -318,18 +320,29 @@ function SettingsFormBody({ form, t }: {
   const configuredPlaceholder = typeof value?.placeholderByDefault === 'boolean'
     ? value.placeholderByDefault
     : DEFAULT_CONFIG.placeholderByDefault
-  const configuredPrompt = typeof value?.promptTemplate === 'string' ? value.promptTemplate : DEFAULT_CONFIG.promptTemplate
-  const configuredOpening = typeof value?.openingTemplate === 'string' ? value.openingTemplate : DEFAULT_CONFIG.openingTemplate
+  const promptCfg = normalizeTemplateConfig(value?.prompt)
+  const openingCfg = normalizeTemplateConfig(value?.opening)
 
   const dirOverridden = hasUserOverride(user, 'contextDir')
-  const promptOverridden = hasUserOverride(user, 'promptTemplate')
-  const openingOverridden = hasUserOverride(user, 'openingTemplate')
+  const promptOverridden = promptCfg.mode !== 'builtin'
+  const openingOverridden = openingCfg.mode !== 'builtin'
 
   const defaultPrompt = builtinPromptTemplate(configuredPlaceholder)
-  const effectivePrompt = promptOverridden ? configuredPrompt : defaultPrompt
+  const effectivePrompt = promptCfg.mode === 'custom'
+    ? promptCfg.template
+    : promptCfg.mode === 'disabled'
+      ? ''
+      : defaultPrompt
 
   const defaultOpening = t('defaultOpening')
-  const effectiveOpening = openingOverridden ? configuredOpening : defaultOpening
+  const effectiveOpening = openingCfg.mode === 'custom'
+    ? openingCfg.template
+    : openingCfg.mode === 'disabled'
+      ? ''
+      : defaultOpening
+
+  const toTemplateConfig = (draft: string): TemplateConfig =>
+    draft.trim() === '' ? { mode: 'disabled' } : { mode: 'custom', template: draft }
 
   const [dirDraft, setDirDraft] = useState(configuredDir)
   const [dirFocused, setDirFocused] = useState(false)
@@ -489,7 +502,7 @@ function SettingsFormBody({ form, t }: {
         description={t('promptDesc')}
         hint={(draft) => {
           if (draft.trim() === '') return t('promptDisabledHint')
-          if (promptOverridden && configuredPlaceholder && !draft.includes('{{lifecycle}}') && !draft.includes('.deadbeef')) {
+          if ((promptCfg.mode === 'custom' || draft !== defaultPrompt) && configuredPlaceholder && !draft.includes('{{lifecycle}}') && !draft.includes('.deadbeef')) {
             return t('promptPlaceholderAppendedHint')
           }
           return undefined
@@ -504,7 +517,7 @@ function SettingsFormBody({ form, t }: {
         dataAttr="data-dsh-fbcc-prompt-input"
         resetAriaLabel={t('resetPrompt')}
         resetTooltip={t('reset')}
-        onSave={next => (next === null ? form.unset('promptTemplate') : form.set('promptTemplate', next))}
+        onSave={next => (next === null ? form.unset('prompt') : form.set('prompt', toTemplateConfig(next)))}
         t={t}
       />
 
@@ -522,7 +535,7 @@ function SettingsFormBody({ form, t }: {
         dataAttr="data-dsh-fbcc-opening-input"
         resetAriaLabel={t('resetOpening')}
         resetTooltip={t('reset')}
-        onSave={next => (next === null ? form.unset('openingTemplate') : form.set('openingTemplate', next))}
+        onSave={next => (next === null ? form.unset('opening') : form.set('opening', toTemplateConfig(next)))}
         t={t}
       />
     </KnobsPanel>

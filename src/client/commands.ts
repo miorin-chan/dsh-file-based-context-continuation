@@ -3,6 +3,8 @@
  * `commandUi` (`popupSelect`) plus exact-match argument claiming via
  * `inputTriggers` so both picker selection and `/context-continue <record>`
  * reuse the owner fetch route and shared `continueFromContext()` action.
+ *
+ * Restricted strictly to root sessions running on the local execution host.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,9 +13,13 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { CommandUiContract, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { CommandClaim, InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { resolveOpeningText, type MatchedContextTarget } from '@miorin/file-based-context-continuation/core'
-import { CONTINUE_COMMAND_NAME, ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
-import type { createContinueFromContextAction } from './continue.js'
+import { resolveOpeningText, type TemplateConfig } from '@miorin/file-based-context-continuation/core'
+import { CONTINUE_COMMAND_NAME, ENTRY_ID } from '../lib/dsh.js'
+import {
+  isMatchedTarget,
+  postContextRecordsRoute,
+  type createContinueFromContextAction,
+} from './continue.js'
 import { ContextContinueIcon } from './icon.js'
 import { namespace } from './locales.js'
 
@@ -29,8 +35,7 @@ interface RecordRow {
 /** Live client mirror of the Host configuration. */
 export interface ConfigMirrorSnapshot {
   readonly contextDir: string
-  readonly openingTemplate: string
-  readonly hasOpeningOverride: boolean
+  readonly opening: TemplateConfig
 }
 
 export interface ContextContinueCommandDeps {
@@ -53,54 +58,23 @@ function isRecordRow(value: unknown): value is RecordRow {
     && typeof (value as { hasPlaceholder?: unknown }).hasPlaceholder === 'boolean'
 }
 
-function isMatchedTarget(value: unknown): value is MatchedContextTarget {
-  return typeof value === 'object'
-    && value !== null
-    && ((value as { kind?: unknown }).kind === 'file' || (value as { kind?: unknown }).kind === 'directory')
-    && typeof (value as { path?: unknown }).path === 'string'
-    && typeof (value as { subpath?: unknown }).subpath === 'string'
-    && typeof (value as { label?: unknown }).label === 'string'
-    && typeof (value as { mention?: unknown }).mention === 'string'
-}
-
 /** Register `/context-continue` picker and parameterized direct-entry input trigger. */
 export function registerContextContinueCommand(deps: ContextContinueCommandDeps): void {
   const lifetime = new AbortController()
   const t = deps.locale.bind(namespace)
   const doFetch = deps.fetchImpl ?? fetch
 
-  const isContinuable = (sessionId: SessionId): boolean => {
+  const isAvailableSession = (sessionId: SessionId): boolean => {
     if (lifetime.signal.aborted) return false
-    const addr = deps.sessions.subagentAddress(sessionId)
-    return addr === undefined || addr.mode === 'continuable'
+    if (deps.sessions.subagentAddress(sessionId) !== undefined) return false
+    const session = deps.sessions.binding(sessionId)?.session
+    const remoteHost = session?.projections?.faceOf?.('workingDirectoryHost')?.getSnapshot()
+    return remoteHost === undefined || remoteHost === null
   }
 
   async function post(body: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const abort = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal
-    let response: Response
-    try {
-      response = await doFetch(RECORDS_API_PATH, {
-        method: 'POST',
-        signal: abort,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-    } catch {
-      abort.throwIfAborted()
-      throw new Error(t('commandLoadFailed'))
-    }
-    abort.throwIfAborted()
-    let data: unknown
-    try {
-      data = await response.json()
-    } catch {
-      throw new Error(t('commandLoadFailed'))
-    }
-    abort.throwIfAborted()
-    if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-      throw new Error(t('commandLoadFailed'))
-    }
-    return data as Record<string, unknown>
+    return postContextRecordsRoute(doFetch, body, abort, t('commandLoadFailed'))
   }
 
   async function loadOptions(sessionId: SessionId, signal: AbortSignal): Promise<readonly SelectOption[]> {
@@ -124,7 +98,7 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
   }
 
   async function handoffAndContinue(sessionId: SessionId, task: string, signal?: AbortSignal): Promise<void> {
-    if (!isContinuable(sessionId)) throw new Error(t('commandUnavailable'))
+    if (!isAvailableSession(sessionId)) throw new Error(t('commandUnavailable'))
     const data = await post({ action: 'handoff', sessionId, task }, signal)
     if (data.ok !== true) {
       if (data.reason === 'not-found') throw new Error(t('commandNotFound', { task }))
@@ -135,8 +109,7 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
     const cfg = deps.getConfig()
     const openingText = resolveOpeningText({
       contextDir: typeof data.contextDir === 'string' ? data.contextDir : cfg.contextDir,
-      configuredOpening: cfg.openingTemplate,
-      hasOpeningOverride: cfg.hasOpeningOverride,
+      opening: cfg.opening,
       localizedDefaultOpening: t('defaultOpening'),
     })
     const ok = await deps.continueFromContext({
@@ -156,7 +129,7 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
       icon: ContextContinueIcon,
       label: () => t('commandLabel'),
       description: () => t('commandDescription'),
-      available: ({ sessionId }) => isContinuable(sessionId),
+      available: ({ sessionId }) => isAvailableSession(sessionId),
       ui: {
         kind: 'popupSelect',
         searchLabels: () => ({
@@ -187,7 +160,7 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
         const task = args.trim()
         if (task === '' || /\s/u.test(task)) return { kind: 'error', text: t('commandInvalidArg') }
         const session = deps.sessions.sessionOf(actx)
-        if (session === undefined || deps.sessions.binding(sessionId)?.session !== session || lifetime.signal.aborted) {
+        if (session === undefined || deps.sessions.binding(sessionId)?.session !== session || !isAvailableSession(sessionId)) {
           return { kind: 'error', text: t('commandUnavailable') }
         }
         try {
@@ -205,10 +178,10 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
     name: ENTRY_ID,
     candidates: async () => [],
     onPick: () => undefined,
-    matchSpace: ({ sessionId }, token) => (token === COMMAND_TOKEN ? { claim: claim(sessionId) } : undefined),
-    matchClaim: async ({ sessionId }, token) => (token === COMMAND_TOKEN ? claim(sessionId) : undefined),
+    matchSpace: ({ sessionId }, token) => (token === COMMAND_TOKEN && isAvailableSession(sessionId) ? { claim: claim(sessionId) } : undefined),
+    matchClaim: async ({ sessionId }, token) => (token === COMMAND_TOKEN && isAvailableSession(sessionId) ? claim(sessionId) : undefined),
     async matchEnter({ sessionId }, line, signal, envelope) {
-      if (line === COMMAND_TOKEN && !isContinuable(sessionId)) throw new Error(t('commandUnavailable'))
+      if (line === COMMAND_TOKEN && !isAvailableSession(sessionId)) throw new Error(t('commandUnavailable'))
       if (!line.startsWith(COMMAND_TOKEN) || !/^\s/u.test(line.slice(COMMAND_TOKEN.length))) return undefined
       signal.throwIfAborted()
       if (envelope.attachments) throw new Error(t('commandAttachmentsUnsupported'))

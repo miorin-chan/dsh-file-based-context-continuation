@@ -1,8 +1,9 @@
 /**
- * Creates a fresh session in the same workspace (or cwd fallback), inserts
- * matched context targets as native `@file` or `@folder/` reference chips,
- * appends the opening prompt, switches to the new session, and optionally
- * archives the source session on Alt/Option-click.
+ * Creates a fresh session in the same workspace (or cwd fallback), optionally
+ * verifies linked targets against the local Host filesystem (upgrading directory
+ * links that omitted a trailing `/` to `folder` chips), inserts native
+ * `@file` / `@folder/` chips, appends the opening prompt, switches to the new
+ * session, and optionally archives the source session on Alt/Option-click.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,6 +12,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MatchedContextTarget } from '@miorin/file-based-context-continuation/core'
+import { RECORDS_API_PATH } from '../lib/dsh.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -23,8 +25,53 @@ export interface ContinueRequest {
   readonly targets: readonly MatchedContextTarget[]
   readonly openingText: string
   readonly archiveSource: boolean
+  readonly resolveViaHost?: boolean
   readonly continueFailedText: string
   readonly archiveFailedText: string
+}
+
+/** Validate a serialized {@link MatchedContextTarget} returned by the Host route. */
+export function isMatchedTarget(value: unknown): value is MatchedContextTarget {
+  return typeof value === 'object'
+    && value !== null
+    && ((value as { kind?: unknown }).kind === 'file' || (value as { kind?: unknown }).kind === 'directory')
+    && typeof (value as { path?: unknown }).path === 'string'
+    && typeof (value as { subpath?: unknown }).subpath === 'string'
+    && typeof (value as { label?: unknown }).label === 'string'
+    && typeof (value as { mention?: unknown }).mention === 'string'
+}
+
+/** Send one JSON POST request to `RECORDS_API_PATH` and return the decoded object. */
+export async function postContextRecordsRoute(
+  fetchImpl: typeof fetch,
+  body: Record<string, unknown>,
+  signal: AbortSignal,
+  loadFailedText: string,
+): Promise<Record<string, unknown>> {
+  let response: Response
+  try {
+    response = await fetchImpl(RECORDS_API_PATH, {
+      method: 'POST',
+      signal,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    signal.throwIfAborted()
+    throw new Error(loadFailedText)
+  }
+  signal.throwIfAborted()
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch {
+    throw new Error(loadFailedText)
+  }
+  signal.throwIfAborted()
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    throw new Error(loadFailedText)
+  }
+  return data as Record<string, unknown>
 }
 
 function isInvalidPresetCreateError(error: unknown): boolean {
@@ -58,7 +105,11 @@ export function shouldArchiveOnClick(
   return canArchive && event.altKey && !event.getModifierState?.('AltGraph')
 }
 
-export function createContinueFromContextAction(ctx: Context, signal: AbortSignal) {
+export function createContinueFromContextAction(
+  ctx: Context,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
+) {
   const notifyError = (sessionId: SessionId, message: string): void => {
     if (signal.aborted) return
     const binding = ctx.sessions.binding(sessionId)
@@ -69,6 +120,34 @@ export function createContinueFromContextAction(ctx: Context, signal: AbortSigna
 
   return async (request: ContinueRequest): Promise<boolean> => {
     if (signal.aborted || request.targets.length === 0) return false
+
+    let resolvedTargets = request.targets
+    if (request.resolveViaHost) {
+      try {
+        const data = await postContextRecordsRoute(
+          fetchImpl,
+          {
+            action: 'handoff',
+            sessionId: request.sourceSessionId,
+            paths: request.targets.map(target => target.path),
+          },
+          signal,
+          request.continueFailedText,
+        )
+        const verified = data.ok === true && Array.isArray(data.targets)
+          ? data.targets.filter(isMatchedTarget)
+          : []
+        if (verified.length === 0) {
+          notifyError(request.sourceSessionId, request.continueFailedText)
+          return false
+        }
+        resolvedTargets = verified
+      } catch {
+        notifyError(request.sourceSessionId, request.continueFailedText)
+        return false
+      }
+    }
+
     const workspaces = ctx.workspaces.list.getSnapshot()
     const sessions = ctx.sessions.list.getSnapshot()
     const workspace = workspaces.items.find(item => item.sessionIds.includes(request.sourceSessionId))
@@ -102,7 +181,7 @@ export function createContinueFromContextAction(ctx: Context, signal: AbortSigna
     try {
       await ctx.sessions.using(targetId, { source: 'contextContinuation', connection: false, signal }, async (reference) => {
         signal.throwIfAborted()
-        const references: ReferenceInsert[] = request.targets.map(target => ({
+        const references: ReferenceInsert[] = resolvedTargets.map(target => ({
           source: 'reference',
           ref: target.mention,
           label: target.label,

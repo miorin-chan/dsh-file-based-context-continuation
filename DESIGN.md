@@ -12,11 +12,11 @@
    指导模型把有效工作记录写入用户指定的目录（默认 `tasks`）并在回复结尾引用；
    同时向根会话暴露 `context_records` 工具（`list` / `create` / `establish` / `archive` / `audit`），
    直接复用共享包的记录生命周期能力并跟随实时 `contextDir` 与会话工作目录。
-2. **机械链接匹配、一键接续与 `/context-continue` 命令**：客户端机械解析已完成回复中的 Markdown 文件与尾斜杠目录链接，
-   仅挑出严格位于指定目录内的路径（拒绝 `contextDir` 根目录本身）并在动作栏显示「按上下文接续」按钮，
-   具体文件插入原生 `file` 芯片、目录插入带尾斜杠的 `folder` 芯片；
-   同时提供八语 `/context-continue` 斜杠命令（选择器与带参直输），
-   通过同源 owner 路由把活跃记录解析为单个目录路径并新建预填 `@folder/` 芯片与开头文字的会话，全程不内联正文。
+2. **尾簇链接匹配、宿主目录核验、一键接续与 `/context-continue` 命令**：
+   客户端默认仅从回复末尾连续的引用块提取 Markdown 文件或目录链接（跳过正文过程里的历史顺带提及），
+   按钮显隐纯前端零 RPC；点击接续时经同源 owner 路由调用 `wd.ensure` 与磁盘 `statSync` 核验（把漏写尾斜杠
+   的目录链接自动升级为带 `/` 的 `folder` 芯片），具体文件插入原生 `file` 芯片、目录插入 `folder` 芯片；
+   `/context-continue` 命令同样仅限本地执行宿主的根会话（含禁止可续聊子智能体）。
 
 选用 *context continuation* 而非 *context switching* 的完整理由见
 [共享包 `DESIGN.md`](../../packages/file-based-context-continuation/DESIGN.md#命名定案为何采用-context-continuation)。
@@ -27,16 +27,17 @@
   不强迫使用 `.deadbeef`）；按需开启该开关后，默认写入 `.deadbeef` 并切换到包含 `list` → 保留占位 → `establish` /
   `archive` 状态机的提示词（自定义非空模板也支持 `{{lifecycle}}`，未包含时自动追加）。
   默认开头提示随界面语言自动提供自然文案。
-- **不干扰琐碎对话与子智能体**：提示词、
-  `context_records` 工具与 `/context-continue` 均自动跳过 `origin: 'subagent'` 的非可续聊子智能体，
+- **不干扰琐碎对话、子智能体与远程宿主**：提示词、`context_records` 工具、
+  回复接续按钮与 `/context-continue` 均严格限定为本地执行宿主的根会话（所有 `subagent` 均排除），
   且提示词明确跳过一次性简单问答；没有命中目录内文件链接的回复不显示接续按钮。
 - **安全与可逆交接**：`context_records` 写入操作（`create` / `establish` / `archive` 且非
   `dryRun`）按 `sandboxPolicy` 校验所有受影响目录（含外部绝对 `contextDir` 及对应归档目录），
   在 `read-only` 或越界 `workspace-write` 时通过 `approval` 请求单次授权；接续动作默认仅新建并打开草稿、
   不自动发送，按住 `⌥`/`Alt` 点击回复按钮可同时归档当前会话。
-- **完全可自定义与暂停**：详情页设置面板支持修改上下文目录（支持相对、嵌套或外部绝对路径）、
-  新建记录默认设为占位（默认关）、系统提示词与新对话开头；所有宿主提示词、
-  工具与命令均随 live volatile `Config` 即时生效。
+- **类型化配置与暂停**：详情页设置面板支持修改上下文目录（支持相对、嵌套或外部绝对路径）、
+  新建记录默认设为占位（默认关）、系统提示词与新对话开头；
+  提示词与新对话开头以可辨识联合 `{ mode: 'builtin' | 'disabled' | 'custom', template? }` 持久化，
+所有宿主提示词、工具与命令均随 live volatile `Config` 即时生效。
 
 ## 边界
 

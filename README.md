@@ -14,16 +14,16 @@ in [`@miorin/file-based-context-continuation`](../../packages/file-based-context
 
 - **Default `tasks/` workflow**: Works out of the box with zero customization,
   mirroring a dated `tasks/YYYY-MM-DD-<slug>/README.md` workflow while reusing workspace templates when present.
-- **Root-only prompt injection & `context_records` tool**: Registers a system-prompt section
-  and the `context_records` tool (`list`, `create`, `establish`, `archive`,
-  `audit`) for root conversations on the local host, skipping delegated subagents.
-  Mutating tool calls follow `sandboxPolicy` and request one-shot approval under `read-only` or
-  when an external absolute `contextDir` lies outside writable roots.
-- **Mechanical Markdown link matching**: Scans finalized replies for inline links,
-  angle-bracket destinations, reference-style links, `file://` URIs, percent-encoded paths,
-  and `#L` / `:line` suffixes while ignoring code fences, inline code spans, image embeds,
-  the `contextDir` root itself, URLs, sibling prefixes (such as `tasks-old/` or `archive/tasks/`), and `..` escapes.
-  Specific file links become `file` chips; trailing-slash subdirectory links become `folder` chips.
+- **Root-local boundary only**: Prompt injection, `context_records`, the reply button,
+  and `/context-continue` are all restricted strictly to root sessions on the local execution host (all subagents
+  and remote hosts excluded).
+- **Trailing-cluster link matching & click-time Host verification**:
+  Scans the final contiguous citation cluster (ignoring incidental earlier mentions)
+  while keeping button visibility zero-RPC; clicking verifies targets via the owner route (`wd.ensure` + `statSync`),
+  upgrading directory links missing a trailing `/` to `folder` chips.
+- **Typed live configuration**: `prompt` and `opening` persist
+  as `{ mode: 'builtin' | 'disabled' | 'custom', template? }` unions
+in Schemastery volatile `Config` (no string-equality guessing against built-in defaults).
 - **One-click reply continuation & `/context-continue` command**: Click the **Continue from context** button
   on a reply or run `/context-continue` (picker or `/context-continue <record-or-slug>`)
   to create a new session in the same workspace, insert deduplicated `@file` / `@folder/` references

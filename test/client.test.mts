@@ -124,8 +124,12 @@ function createMockClient(opts: {
   form?: ConfigForm<ContextContinuationConfig>
   createErrorOnce?: Error
   commandApp?: ReturnType<typeof createCommandTest>
+  subagentAddr?: unknown
+  remoteHost?: unknown
 }) {
   let activeLocale = opts.locale ?? 'en'
+  let subagentAddr = opts.subagentAddr
+  let remoteHost = opts.remoteHost
   const dicts = new Map<string, Record<string, Record<string, string>>>()
   const registeredSlots = new Map<string, { options: Record<string, unknown>; Component: React.ComponentType<any> }>()
   const createdSessions: Record<string, unknown>[] = []
@@ -144,7 +148,10 @@ function createMockClient(opts: {
   const sessionsListState: { byId: Record<string, NarrowSummary> } = {
     byId: { 's-source': { id: 's-source', cwd: '/repo', projectionValues: { agentPreset: 'coder' } } satisfies NarrowSummary },
   }
-  const sharedSession = { id: 's-source' }
+  const sharedSession = {
+    id: 's-source',
+    projections: { faceOf: (key: string) => ({ getSnapshot: () => (key === 'workingDirectoryHost' ? remoteHost : null) }) },
+  }
   const t = (ns: string) => (key: string, params?: Record<string, unknown>) =>
     (dicts.get(ns)?.[activeLocale]?.[key] ?? dicts.get(ns)?.en?.[key] ?? key)
       .replace(/\{(\w+)\}/g, (_, k: string) => String(params?.[k] ?? ''))
@@ -165,7 +172,7 @@ function createMockClient(opts: {
       list: { getSnapshot: () => sessionsListState, subscribe: () => () => {} },
       binding: (id: string) => ({ ctx: { sessionId: id }, session: sharedSession }),
       sessionOf: () => sharedSession,
-      subagentAddress: () => undefined,
+      subagentAddress: () => subagentAddr,
       async create(args: Record<string, unknown>) {
         createdSessions.push(args)
         if (pendingError !== undefined) { const err = pendingError; pendingError = undefined; throw err }
@@ -199,6 +206,8 @@ function createMockClient(opts: {
     registeredSlots, createdSessions, addedRefs, draftInits, openedSessions, archivedSessions,
     workspacesState, sessionsListState, t,
     setLocale: (next: string) => { activeLocale = next },
+    setSubagent: (next: unknown) => { subagentAddr = next },
+    setRemoteHost: (next: unknown) => { remoteHost = next },
     getFocused: () => focused,
     dispose: () => { for (const fn of cleanups.reverse()) fn() },
   }
@@ -210,18 +219,42 @@ function setFieldValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   el.dispatchEvent(new window.Event('input', { bubbles: true }))
 }
 
-test('reply action hides without context links, inserts file and folder chips with preset fallback, and archives on Alt-click', async () => {
+test('reply action restricts to root local sessions, host-verifies bare dirs into folder chips, and archives on Alt-click', async () => {
   const container = document.getElementById('root')!
   let root: Root | undefined
+  const routeCalls: Record<string, unknown>[] = []
+  const hostFetch: typeof fetch = async (input, init) => {
+    assert.equal(String(input), RECORDS_API_PATH)
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    routeCalls.push(body)
+    const paths = body.paths as string[]
+    return Response.json({
+      ok: true,
+      action: 'handoff',
+      contextDir: 'tasks',
+      targets: paths.map((p) => {
+        const isDir = !p.endsWith('.md')
+        const normalized = isDir && !p.endsWith('/') ? `${p}/` : p
+        const label = normalized.split('/').filter(Boolean).at(-1)! + (isDir ? '/' : '')
+        return {
+          kind: isDir ? 'directory' : 'file',
+          path: normalized,
+          subpath: normalized.replace(/^.*\/tasks\//, ''),
+          label,
+          mention: /\s/u.test(normalized) ? `@"${normalized}"` : `@${normalized}`,
+        }
+      }),
+    })
+  }
   try {
     const presetError = Object.assign(new Error('missing'), { name: 'SessionCreateError', rpcError: { code: 'agent-preset/not-found' } })
     const client = createMockClient({ locale: 'zh', form: createFakeForm().form, createErrorOnce: presetError })
-    loadClientModule().apply(client.ctx)
+    loadClientModule(hostFetch).apply(client.ctx)
 
     const entry = client.registeredSlots.get('conversation.chat.assistant-actions')!
     const injected = (entry.options.inject as () => Record<string, unknown>)()
     root = createRoot(container)
-    const render = async (markdown: string) => {
+    const render = async (markdown: string, extra: { subagent?: unknown; remoteHost?: unknown } = {}) => {
       const chat = { nodes: new Map([['n1', { key: 'n1', kind: 'assistant-step', data: { finalNode: { messageId: 'm-1' }, blocks: [{ kind: 'text', text: markdown }] } }]]) }
       await act(async () => {
         root!.render(React.createElement(entry.Component, {
@@ -229,7 +262,8 @@ test('reply action hides without context links, inserts file and folder chips wi
           useChat: (sel: (s: unknown) => unknown) => sel(chat),
           useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
           useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
-          useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
+          useSession: (sel: (s: unknown) => unknown) => sel({ subagent: extra.subagent ?? null }),
+          useProjection: (key: string) => (key === 'workingDirectoryHost' ? (extra.remoteHost ?? null) : null),
           useAccess: () => true, useWorkspaceAccess: () => true,
           t: client.t('dsh-file-based-context-continuation'),
         }))
@@ -239,12 +273,23 @@ test('reply action hides without context links, inserts file and folder chips wi
     await render('Outside [doc](docs/README.md) and root [tasks](tasks/).')
     assert.ok(!container.querySelector('[data-dsh-fbcc-trigger]'))
 
-    await render('Updated [README](tasks/2026-12-24-demo/README.md) and [my demo/](<tasks/my demo/>).')
+    // Both continuable subagents and remote execution hosts hide the button.
+    await render('[README](tasks/2026-12-24-demo/README.md)', { subagent: { address: { mode: 'continuable' } } })
+    assert.ok(!container.querySelector('[data-dsh-fbcc-trigger]'))
+    await render('[README](tasks/2026-12-24-demo/README.md)', { remoteHost: { id: 'ssh-1', cwd: '/remote' } })
+    assert.ok(!container.querySelector('[data-dsh-fbcc-trigger]'))
+
+    // Bare directory link without trailing '/' is upgraded to a folder chip on click via Host route.
+    await render('Updated [README](tasks/2026-12-24-demo/README.md) and [my demo](<tasks/my demo>).')
     const button = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')!
-    assert.equal(button.getAttribute('data-atlas-landmark'), 'dsh-file-based-context-continuation')
-    assert.equal(button.getAttribute('data-archive-safe'), '')
+    assert.ok(button.getAttribute('data-atlas-landmark') === 'dsh-file-based-context-continuation' && button.getAttribute('data-archive-safe') === '')
     await act(async () => { button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, altKey: true })) })
 
+    assert.deepEqual(plain(routeCalls[0]), {
+      action: 'handoff',
+      sessionId: 's-source',
+      paths: ['/repo/tasks/2026-12-24-demo/README.md', '/repo/tasks/my demo'],
+    })
     assert.deepEqual(plain(client.createdSessions), [{ workspaceId: 'ws-1', agentPreset: 'coder' }, { workspaceId: 'ws-1' }])
     assert.deepEqual(plain(client.addedRefs), [
       { source: 'reference', ref: '@/repo/tasks/2026-12-24-demo/README.md', label: 'README.md', appearance: 'file', clipboardText: '@/repo/tasks/2026-12-24-demo/README.md' },
@@ -254,13 +299,6 @@ test('reply action hides without context links, inserts file and folder chips wi
     assert.deepEqual(plain(client.openedSessions), ['s-new'])
     assert.deepEqual(plain(client.archivedSessions), ['s-source'])
     assert.equal(client.getFocused(), 1)
-
-    // projectionValues.workingDirectory takes precedence over cwd (e.g. Git worktrees).
-    client.sessionsListState.byId['s-source'] = { id: 's-source', cwd: '/repo', projectionValues: { agentPreset: 'coder', workingDirectory: '/worktree-a' } }
-    client.addedRefs.length = 0
-    await render('[README](tasks/2026-12-24-demo/README.md)')
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
-    assert.equal((client.addedRefs[0] as { ref: string }).ref, '@/worktree-a/tasks/2026-12-24-demo/README.md')
 
     await act(async () => { root!.unmount() })
     root = undefined
@@ -273,7 +311,7 @@ test('reply action hides without context links, inserts file and folder chips wi
   }
 })
 
-test('settings panel renders only in page view, validates contextDir, tracks locale, and avoids reset/blur races', async () => {
+test('settings panel persists typed TemplateConfig unions, tracks locale, and avoids reset/blur races', async () => {
   const container = document.getElementById('root')!
   let root: Root | undefined
   try {
@@ -316,9 +354,14 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
     await act(async () => { dirInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
     assert.deepEqual(plain(fakeForm.calls), [{ kind: 'set', field: 'contextDir', value: 'notes/work' }])
 
+    // Custom opening -> { mode: 'custom', template }, blank -> { mode: 'disabled' }, Reset -> unset.
     await act(async () => { openingTextarea.focus(); setFieldValue(openingTextarea, 'Custom {{dir}}/') })
     await act(async () => { openingTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })) })
-    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'openingTemplate', value: 'Custom {{dir}}/' })
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'opening', value: { mode: 'custom', template: 'Custom {{dir}}/' } })
+
+    await act(async () => { openingTextarea.focus(); setFieldValue(openingTextarea, '   ') })
+    await act(async () => { openingTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })) })
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'opening', value: { mode: 'disabled' } })
 
     const resetBtn = container.querySelector<HTMLButtonElement>('button[aria-label="将新对话开头恢复为默认值"]')!
     await act(async () => {
@@ -328,11 +371,12 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
     const callsAfterReset = fakeForm.calls.length
     await act(async () => { openingTextarea.dispatchEvent(new window.Event('blur', { bubbles: true })) })
     assert.ok(document.activeElement !== openingTextarea && fakeForm.calls.length === callsAfterReset)
-    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'openingTemplate' })
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'opening' })
 
     await act(async () => { placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
     await act(async () => { promptTextarea.focus(); setFieldValue(promptTextarea, 'Custom {{dir}}/') })
     await act(async () => { promptTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })) })
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'prompt', value: { mode: 'custom', template: 'Custom {{dir}}/' } })
     assert.ok(container.textContent?.includes('会自动追加 .deadbeef / establish'))
 
     await act(async () => { root!.unmount() })
@@ -345,7 +389,7 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
   }
 })
 
-test('/context-continue searches in zh/en, picks folder chip from popup, and handles direct arguments', async () => {
+test('/context-continue restricts to root local sessions, searches in zh/en, picks folder chip, and handles direct arguments', async () => {
   const records = [
     { name: '2026-11-18-older', title: '更早记录', files: ['README.md'], hasPlaceholder: false },
     { name: '2026-12-24-auth', title: '登录流程排查', files: ['README.md', 'plan.md'], hasPlaceholder: true },
@@ -365,6 +409,16 @@ test('/context-continue searches in zh/en, picks folder chip from popup, and han
   const client = createMockClient({ locale: 'zh', commandApp: app })
   loadClientModule(fetchImpl).apply(client.ctx)
   try {
+    client.setSubagent({ mode: 'continuable' })
+    await app.edit('/context-continue')
+    assert.equal(app.rows().find(r => r.name === CONTINUE_COMMAND_NAME), undefined)
+
+    client.setSubagent(undefined)
+    client.setRemoteHost({ id: 'ssh-1', cwd: '/remote' })
+    await app.edit('/context-continue')
+    assert.equal(app.rows().find(r => r.name === CONTINUE_COMMAND_NAME), undefined)
+
+    client.setRemoteHost(null)
     for (const [locale, query] of [['zh', '/上下文'], ['zh', '/context-continue'], ['en', '/continue']] as const) {
       await app.setLocale(locale)
       await app.edit(query)

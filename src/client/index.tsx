@@ -33,11 +33,12 @@ import {
   DEFAULT_CONFIG,
   extractAssistantMarkdown,
   extractContextTargets,
-  hasUserOverride,
   normalizeContextDir,
+  normalizeTemplateConfig,
   resolveOpeningText,
   type ContextContinuationConfig,
   type MatchedContextTarget,
+  type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
 import { createContinueFromContextAction, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
@@ -51,8 +52,12 @@ const CONFIG_SLOT = 'plugins.bundle.config'
 
 const DEFAULT_MIRROR: ConfigMirrorSnapshot = {
   contextDir: DEFAULT_CONFIG.contextDir,
-  openingTemplate: DEFAULT_CONFIG.openingTemplate,
-  hasOpeningOverride: false,
+  opening: DEFAULT_CONFIG.opening,
+}
+
+function sameTemplateConfig(a: TemplateConfig, b: TemplateConfig): boolean {
+  if (a.mode !== b.mode) return false
+  return a.mode !== 'custom' || (b.mode === 'custom' && a.template === b.template)
 }
 
 function mirrorFromForm(form: ConfigForm<ContextContinuationConfig> | undefined): ConfigMirrorSnapshot {
@@ -60,10 +65,7 @@ function mirrorFromForm(form: ConfigForm<ContextContinuationConfig> | undefined)
   const snap = form.getSnapshot()
   return {
     contextDir: normalizeContextDir(snap.value?.contextDir),
-    openingTemplate: typeof snap.value?.openingTemplate === 'string'
-      ? snap.value.openingTemplate
-      : DEFAULT_CONFIG.openingTemplate,
-    hasOpeningOverride: hasUserOverride(snap.user, 'openingTemplate'),
+    opening: normalizeTemplateConfig(snap.value?.opening),
   }
 }
 
@@ -193,8 +195,7 @@ function ContinueButton({
           setBusy(true)
           const openingText = resolveOpeningText({
             contextDir: config.contextDir,
-            configuredOpening: config.openingTemplate,
-            hasOpeningOverride: config.hasOpeningOverride,
+            opening: config.opening,
             localizedDefaultOpening: t('defaultOpening'),
           })
           try {
@@ -203,6 +204,7 @@ function ContinueButton({
               targets,
               openingText,
               archiveSource: shouldArchiveOnClick(event, canArchive),
+              resolveViaHost: true,
               continueFailedText: t('continueFailed'),
               archiveFailedText: t('archiveFailed'),
             })
@@ -240,6 +242,7 @@ function ContextContinueAction(props: ActionProps): ReactNode {
     useSessions,
     useWorkspaces,
     useSession,
+    useProjection,
     useAccess,
     useWorkspaceAccess,
     configStore,
@@ -250,6 +253,7 @@ function ContextContinueAction(props: ActionProps): ReactNode {
   const markdown = useChat(chat => assistantMarkdownOf(chat, messageId, cachedNodeKey))
   const config = useSyncExternalStore(configStore.subscribe, configStore.getSnapshot, configStore.getSnapshot)
   const subagent = useSession(state => state.subagent)
+  const remoteHost = useProjection?.('workingDirectoryHost')
   const workspace = useWorkspaces(state => state.items.find(item => item.sessionIds.includes(sessionId)))
   const archived = useWorkspaces(state => state.archivedSessionIds.includes(sessionId))
   const canArchive = useAccess('workspace/archiveSession') && !archived
@@ -260,7 +264,8 @@ function ContextContinueAction(props: ActionProps): ReactNode {
     [markdown, config.contextDir, cwd],
   )
 
-  if (subagent !== null && subagent.address.mode !== 'continuable') return null
+  if (subagent !== null) return null
+  if (remoteHost !== undefined && remoteHost !== null) return null
   if (targets.length === 0) return null
 
   const button = (
@@ -309,8 +314,7 @@ export function apply(ctx: Context): void {
     const next = mirrorFromForm(configForm)
     if (
       next.contextDir === currentConfig.contextDir
-      && next.openingTemplate === currentConfig.openingTemplate
-      && next.hasOpeningOverride === currentConfig.hasOpeningOverride
+      && sameTemplateConfig(next.opening, currentConfig.opening)
     ) return
     currentConfig = next
     for (const listener of configListeners) listener()

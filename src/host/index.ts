@@ -1,12 +1,13 @@
 /**
  * Host half of `@miorin/dsh-file-based-context-continuation`.
  *
- * Declares three live volatile configuration fields (`contextDir`,
- * `promptTemplate`, `openingTemplate`), disables DSH's auto-generated settings
- * page in favor of the custom `KnobsPanel` in `client.js`, registers one
- * system-prompt section for root conversations (skipped for subagents), exposes
- * the root-agent `context_records` lifecycle tool, and serves an
- * owner-authenticated fetch route for the client `/context-continue` command.
+ * Declares four live volatile configuration fields (`contextDir`,
+ * `placeholderByDefault`, typed `prompt` and `opening` unions), disables DSH's
+ * auto-generated settings page in favor of the custom `KnobsPanel` in
+ * `client.js`, registers one system-prompt section for root conversations
+ * (skipped for subagents), exposes the root-agent `context_records` lifecycle
+ * tool, and serves an owner-authenticated fetch route for reply path
+ * verification and `/context-continue`.
  */
 
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -16,12 +17,13 @@ import type { AssembleContext, PromptSectionOrderName } from '@deepseek-ai/dsh-s
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-working-directory'
-// Bundled from @deepseek-ai/schemastery 3.20.2-alpha.3, src/index.ts (boolean, object, string).
+// Bundled from @deepseek-ai/schemastery 3.20.2-alpha.3, src/index.ts (boolean, const, object, string, union).
 import z from '@deepseek-ai/schemastery'
 import {
   DEFAULT_CONFIG,
   normalizeContextDir,
   resolvePromptText,
+  type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
 import {
   ENTRY_ID,
@@ -42,15 +44,21 @@ export const inject = ['systemPrompt']
 export interface HostConfig {
   readonly contextDir?: Volatile<string> | string
   readonly placeholderByDefault?: Volatile<boolean> | boolean
-  readonly promptTemplate?: Volatile<string> | string
-  readonly openingTemplate?: Volatile<string> | string
+  readonly prompt?: Volatile<TemplateConfig> | TemplateConfig
+  readonly opening?: Volatile<TemplateConfig> | TemplateConfig
 }
+
+const TemplateConfigSchema = z.union([
+  z.object({ mode: z.const('builtin').required() }),
+  z.object({ mode: z.const('disabled').required() }),
+  z.object({ mode: z.const('custom').required(), template: z.string().pattern(/\S/).required() }),
+])
 
 export const Config = z.object({
   contextDir: z.string().default(DEFAULT_CONFIG.contextDir).volatile(),
   placeholderByDefault: z.boolean().default(DEFAULT_CONFIG.placeholderByDefault).volatile(),
-  promptTemplate: z.string().default(DEFAULT_CONFIG.promptTemplate).volatile(),
-  openingTemplate: z.string().default(DEFAULT_CONFIG.openingTemplate).volatile(),
+  prompt: TemplateConfigSchema.default(DEFAULT_CONFIG.prompt).volatile(),
+  opening: TemplateConfigSchema.default(DEFAULT_CONFIG.opening).volatile(),
 })
 
 function readVolatile<T>(field: Volatile<T> | T | undefined, fallback: T): T {
@@ -79,7 +87,7 @@ export function apply(ctx: Context, config?: HostConfig): void {
   const currentPromptText = (): string => resolvePromptText({
     contextDir: readVolatile(config?.contextDir, DEFAULT_CONFIG.contextDir),
     placeholderByDefault: currentPlaceholderByDefault(),
-    promptTemplate: readVolatile(config?.promptTemplate, DEFAULT_CONFIG.promptTemplate),
+    prompt: readVolatile(config?.prompt, DEFAULT_CONFIG.prompt),
   })
 
   const baseOrder = ctx.systemPrompt.getSectionOrder?.('DELIVERABLE_FILE_REFERENCES' as PromptSectionOrderName)

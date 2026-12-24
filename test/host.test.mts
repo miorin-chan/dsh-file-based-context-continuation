@@ -6,7 +6,7 @@ import test from 'node:test'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { DEFAULT_PROMPT_TEMPLATE } from '@miorin/file-based-context-continuation/core'
+import type { TemplateConfig } from '@miorin/file-based-context-continuation/core'
 import { apply, Config, inject, name } from '../index.js'
 import { PROMPT_RETIREMENT, PROMPT_SECTION_NAME, RECORDS_API_PATH, TOOL_NAME } from '../lib/dsh.js'
 
@@ -41,11 +41,16 @@ function createMockHost(opts: {
   const routes: MockRoute[] = []
   const approvalCalls: string[] = []
   const cleanups: (() => void)[] = []
+  let ensureCalls = 0
 
   const session = { id: 'session-1', header: { id: 'session-1', cwd: opts.sessionCwd, origin: opts.sessionOrigin ?? 'user' } }
   const agent = { session }
   const services: Record<string, unknown> = {
-    workingDirectory: { get: () => opts.sessionCwd, ensure: async () => opts.sessionCwd, host: () => opts.remoteHost },
+    workingDirectory: {
+      get: () => undefined,
+      ensure: async () => { ensureCalls += 1; return opts.sessionCwd },
+      host: () => opts.remoteHost,
+    },
     sessionController: { resolveAgent: async (id: string) => (id === 'session-1' ? { agent } : { error: 'missing' }) },
     ...(opts.sandboxMode === undefined ? {} : { sandboxPolicy: { resolve: () => ({ mode: opts.sandboxMode, workspaceRoot: opts.sessionCwd ?? '/' }) } }),
     ...(opts.noApproval ? {} : {
@@ -90,13 +95,8 @@ function createMockHost(opts: {
 
   return {
     ctx: ctx as unknown as Context,
-    agent,
-    sections,
-    emitted,
-    autoConfigured,
-    toolRegistries,
-    routes,
-    approvalCalls,
+    agent, sections, emitted, autoConfigured, toolRegistries, routes, approvalCalls,
+    getEnsureCalls: () => ensureCalls,
     fire: (event: string) => { for (const fn of [...(listeners.get(event) ?? [])]) fn() },
     dispose: () => { for (const fn of cleanups.reverse()) fn() },
   }
@@ -107,23 +107,24 @@ const makeExec = (agent: unknown): ToolRunContext => ({
   signal: new AbortController().signal, token: Symbol('exec'), deferContext() {}, concludeTurn() {},
 }) as unknown as ToolRunContext
 
-test('Host plugin registers section, disables auto settings, skips subagents, dedups volatile updates, and cleans up', () => {
+test('Host Config enforces typed TemplateConfig unions, skips subagents, dedups volatile updates, and cleans up', () => {
   assert.equal(name, 'dsh-file-based-context-continuation')
   assert.deepEqual(inject, ['systemPrompt'])
-  assert.ok(Config)
+  assert.deepEqual(Config({}).prompt.get(), { mode: 'builtin' })
+  assert.deepEqual(Config({ opening: { mode: 'disabled' } }).opening.get(), { mode: 'disabled' })
+  assert.deepEqual(Config({ prompt: { mode: 'custom', template: 'Rule {{dir}}' } }).prompt.get(), { mode: 'custom', template: 'Rule {{dir}}' })
+  assert.throws(() => Config({ prompt: { mode: 'custom' } as never }))
+  assert.throws(() => Config({ prompt: { mode: 'custom', template: '   ' } as never }))
 
   const dir = makeVolatile('tasks')
   const placeholderFlag = makeVolatile(false)
-  const prompt = makeVolatile(DEFAULT_PROMPT_TEMPLATE)
+  const prompt = makeVolatile<TemplateConfig>({ mode: 'builtin' })
   const host = createMockHost()
-  apply(host.ctx, { contextDir: dir.volatile, placeholderByDefault: placeholderFlag.volatile, promptTemplate: prompt.volatile, openingTemplate: makeVolatile('').volatile })
+  apply(host.ctx, { contextDir: dir.volatile, placeholderByDefault: placeholderFlag.volatile, prompt: prompt.volatile, opening: makeVolatile<TemplateConfig>({ mode: 'builtin' }).volatile })
 
   assert.deepEqual(host.autoConfigured, [{ auto: false }])
   const section = host.sections[0]!
-  assert.equal(section.name, PROMPT_SECTION_NAME)
-  assert.equal(section.order, 9050)
-  assert.equal(section.interpolate, false)
-  assert.equal(section.retirement, PROMPT_RETIREMENT)
+  assert.ok(section.name === PROMPT_SECTION_NAME && section.order === 9050 && section.interpolate === false && section.retirement === PROMPT_RETIREMENT)
 
   const render = section.text as (context: AssembleContext) => string
   assert.ok(render({ session: { header: { origin: 'user' } } } as AssembleContext).includes('tasks/'))
@@ -140,11 +141,11 @@ test('Host plugin registers section, disables auto settings, skips subagents, de
   host.fire('loader/volatile-update')
   assert.ok(host.emitted.length === 2 && render({}).includes('.deadbeef'))
 
-  prompt.set('Custom rule for {{dir}}/')
+  prompt.set({ mode: 'custom', template: 'Custom rule for {{dir}}/' })
   host.fire('loader/volatile-update')
   assert.ok(render({}).includes('Custom rule for notes/active/') && render({}).includes('.deadbeef'))
 
-  prompt.set('   ')
+  prompt.set({ mode: 'disabled' })
   host.fire('loader/volatile-update')
   assert.equal(render({}), '')
 
@@ -213,7 +214,7 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
   }
 })
 
-test('records owner route serves list and single-directory handoff and rejects invalid or excluded requests', async () => {
+test('records owner route calls wd.ensure, upgrades bare dir paths to folder targets, and rejects invalid/excluded requests', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-host-route-'))
   try {
     mkdirSync(join(root, 'records', '2026-12-24-demo'), { recursive: true })
@@ -230,15 +231,24 @@ test('records owner route serves list and single-directory handoff and rejects i
     }
 
     const listRes = await post(route, { action: 'list', sessionId: 'session-1' })
-    assert.ok(listRes.status === 200 && (listRes.json.records as unknown[]).length === 1)
+    assert.ok(listRes.status === 200 && (listRes.json.records as unknown[]).length === 1 && host.getEnsureCalls() === 1)
 
-    const handoffRes = await post(route, { action: 'handoff', sessionId: 'session-1', task: 'demo' })
-    assert.equal(handoffRes.status, 200)
-    assert.deepEqual(handoffRes.json.targets, [{
+    const taskHandoff = await post(route, { action: 'handoff', sessionId: 'session-1', task: 'demo' })
+    assert.deepEqual(taskHandoff.json.targets, [{
       kind: 'directory', path: `${root}/records/2026-12-24-demo/`, subpath: '2026-12-24-demo/',
       label: '2026-12-24-demo/', mention: `@${root}/records/2026-12-24-demo/`,
     }])
 
+    // Bare directory link without trailing '/' is upgraded to a folder target via Host statSync.
+    const pathsHandoff = await post(route, { action: 'handoff', sessionId: 'session-1', paths: ['records/2026-12-24-demo', 'records/2026-12-24-demo/README.md'] })
+    assert.equal(pathsHandoff.status, 200)
+    assert.deepEqual((pathsHandoff.json.targets as { kind: string; label: string }[]).map(t => ({ kind: t.kind, label: t.label })), [
+      { kind: 'directory', label: '2026-12-24-demo/' },
+      { kind: 'file', label: 'README.md' },
+    ])
+
+    assert.equal((await post(route, { action: 'handoff', sessionId: 'session-1' })).status, 400)
+    assert.equal((await post(route, { action: 'handoff', sessionId: 'session-1', task: 'demo', paths: ['records/2026-12-24-demo'] })).status, 400)
     assert.equal((await post(route, { action: 'handoff', sessionId: 'session-1', task: 'unknown' })).status, 404)
     assert.equal((await post(route, { action: 'list', sessionId: 'missing' })).json.reason, 'unavailable')
     assert.equal((await post(route, { action: 'delete', sessionId: 'session-1' })).status, 400)
