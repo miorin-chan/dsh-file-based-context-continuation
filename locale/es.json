@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cambio de contexto por archivos",
+    "description": "Indica al modelo que guarde el progreso en una carpeta designada y cite esos archivos; añade un botón bajo la respuesta para abrir una nueva sesión con dichos archivos y un inicio prellenado."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Dateibasierter Kontextwechsel",
+    "description": "Weist das Modell an, Arbeitsnotizen in einem festgelegten Ordner abzulegen und am Ende zu verlinken; über die Aktion unter der Antwort starten Sie eine neue Sitzung mit diesen Dateien und eigenem Einstieg."
+  }
+}

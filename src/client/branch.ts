@@ -1,0 +1,133 @@
+/**
+ * Creates a fresh session in the same workspace (or cwd fallback), inserts
+ * matched context files as native `@file` reference chips, appends the
+ * opening prompt, switches to the new session, and optionally archives the
+ * source session on Alt/Option-click.
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { MatchedContextFile } from '../lib/links.js'
+
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionReferenceSourceMap {
+    contextSwitch: unknown
+  }
+}
+
+export interface BranchRequest {
+  readonly sourceSessionId: SessionId
+  readonly files: readonly MatchedContextFile[]
+  readonly openingText: string
+  readonly archiveSource: boolean
+  readonly branchFailedText: string
+  readonly archiveFailedText: string
+}
+
+function isInvalidPresetCreateError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  if (!('name' in error) || (error as { readonly name?: unknown }).name !== 'SessionCreateError') return false
+  if (!('rpcError' in error)) return false
+  const rpcError = (error as { readonly rpcError?: unknown }).rpcError
+  if (typeof rpcError !== 'object' || rpcError === null || !('code' in rpcError)) return false
+  const code = (rpcError as { readonly code?: unknown }).code
+  return code === 'agent-preset/not-found' || code === 'agent-preset/invalid'
+}
+
+export function shouldArchiveOnClick(
+  event: {
+    readonly altKey: boolean
+    readonly getModifierState?: (key: 'AltGraph') => boolean
+  },
+  canArchive: boolean,
+): boolean {
+  return canArchive && event.altKey && !event.getModifierState?.('AltGraph')
+}
+
+export function createBranchFromContextFilesAction(ctx: Context, signal: AbortSignal) {
+  const notifyError = (sessionId: SessionId, message: string): void => {
+    if (signal.aborted) return
+    const binding = ctx.sessions.binding(sessionId)
+    if (binding !== undefined) {
+      ctx.conversation.input.for(binding.ctx).notify('error', message)
+    }
+  }
+
+  return async (request: BranchRequest): Promise<boolean> => {
+    if (signal.aborted || request.files.length === 0) return false
+    const workspaces = ctx.workspaces.list.getSnapshot()
+    const sessions = ctx.sessions.list.getSnapshot()
+    const workspace = workspaces.items.find(item => item.sessionIds.includes(request.sourceSessionId))
+    const summary = sessions.byId[request.sourceSessionId]
+    const projections = summary?.projectionValues as { readonly agentPreset?: unknown } | undefined
+    const rawPreset = projections?.agentPreset
+    const agentPreset = typeof rawPreset === 'string' && rawPreset !== '' ? rawPreset : undefined
+
+    const baseOpts: { workspaceId?: WorkspaceId; cwd?: string } = {}
+    if (workspace !== undefined) baseOpts.workspaceId = workspace.workspaceId
+    else if (summary?.cwd !== undefined) baseOpts.cwd = summary.cwd
+
+    let targetId: SessionId
+    try {
+      if (agentPreset === undefined) {
+        targetId = await ctx.sessions.create(baseOpts)
+      } else {
+        try {
+          targetId = await ctx.sessions.create({ ...baseOpts, agentPreset })
+        } catch (error: unknown) {
+          if (!isInvalidPresetCreateError(error)) throw error
+          targetId = await ctx.sessions.create(baseOpts)
+        }
+      }
+    } catch {
+      notifyError(request.sourceSessionId, request.branchFailedText)
+      return false
+    }
+
+    try {
+      await ctx.sessions.using(targetId, { source: 'contextSwitch', signal }, async (reference) => {
+        signal.throwIfAborted()
+        const references: ReferenceInsert[] = request.files.map(file => ({
+          source: 'reference',
+          ref: file.mention,
+          label: file.label,
+          appearance: 'file',
+          clipboardText: file.mention,
+        }))
+        const input = ctx.conversation.input.for(reference.binding.ctx)
+        if (!input.addReferences(references)) {
+          throw new Error('Could not insert context file references into the new draft')
+        }
+        if (request.openingText !== '') {
+          const result = ctx.conversation.input.requestDraftInitialization(reference.binding, {
+            prompt: request.openingText,
+            whenDraftExists: 'append',
+          })
+          if (result === 'blocked') {
+            throw new Error('Could not append the opening prompt to the new draft')
+          }
+        }
+        ctx.uiWorkspace.openSession(targetId)
+        try {
+          input.focus()
+        } catch {
+          // Focus is best-effort when the editor mounts asynchronously after navigation.
+        }
+      })
+    } catch {
+      notifyError(request.sourceSessionId, request.branchFailedText)
+      return false
+    }
+
+    if (request.archiveSource && !signal.aborted) {
+      try {
+        await ctx.uiWorkspace.archiveSession(request.sourceSessionId)
+      } catch {
+        notifyError(targetId, request.archiveFailedText)
+      }
+    }
+    return true
+  }
+}
