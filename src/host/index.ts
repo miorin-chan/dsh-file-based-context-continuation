@@ -1,12 +1,12 @@
 /**
- * Host half of `@miorin/dsh-file-based-context-switching`.
+ * Host half of `@miorin/dsh-file-based-context-continuation`.
  *
  * Declares three live volatile configuration fields (`contextDir`,
  * `promptTemplate`, `openingTemplate`), disables DSH's auto-generated settings
  * page in favor of the custom `KnobsPanel` in `client.js`, registers one
  * system-prompt section for root conversations (skipped for subagents), exposes
  * the root-agent `context_records` lifecycle tool, and serves an
- * owner-authenticated fetch route for the client `/context-branch` command.
+ * owner-authenticated fetch route for the client `/context-continue` command.
  */
 
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -22,7 +22,7 @@ import {
   DEFAULT_CONFIG,
   normalizeContextDir,
   resolvePromptText,
-} from '@miorin/file-based-context-switching/core'
+} from '@miorin/file-based-context-continuation/core'
 import {
   ENTRY_ID,
   PROMPT_RETIREMENT,

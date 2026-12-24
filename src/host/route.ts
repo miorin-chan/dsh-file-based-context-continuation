@@ -1,6 +1,6 @@
 /**
- * Owner-authenticated Host fetch route sharing `@miorin/file-based-context-switching/node`
- * record listing and handoff resolution with the Client `/context-branch` command.
+ * Owner-authenticated Host fetch route sharing `@miorin/file-based-context-continuation/node`
+ * record listing and handoff resolution with the Client `/context-continue` command.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import {
   listTaskRecords,
   resolveHandoffTarget,
-} from '@miorin/file-based-context-switching/node'
+} from '@miorin/file-based-context-continuation/node'
 import { ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
 import { isSubagentSession } from './tool.js'
 
@@ -56,7 +56,7 @@ export async function handleRecordsRouteRequest(
     return { status: 404, body: { ok: false, reason: 'unavailable', message: `Session "${sessionId}" is unavailable.` } }
   }
   if (isSubagentSession(session)) {
-    return { status: 403, body: { ok: false, reason: 'subagent-excluded', message: 'Subagent sessions cannot list or branch context records.' } }
+    return { status: 403, body: { ok: false, reason: 'subagent-excluded', message: 'Subagent sessions cannot list or continue from context records.' } }
   }
   if (deps.isRemoteHost(session)) {
     return { status: 409, body: { ok: false, reason: 'non-local-host', message: 'Context records only support local host sessions.' } }

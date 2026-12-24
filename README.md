@@ -1,14 +1,14 @@
-# File-based context switching
+# File-based context continuation
 
 Prompts the model to maintain durable working records in a designated folder (default `tasks`),
 exposes a root-agent `context_records` lifecycle tool for any configured folder,
-and provides both a reply action button and a `/context-branch` slash command to open a fresh session prefilled
+and provides both a reply action button and a `/context-continue` slash command to open a fresh session prefilled
 with those `@file` references and an opening prompt.
 
 See [DESIGN.md](DESIGN.md) for product goals and acceptance criteria,
 and [docs/README.md](docs/README.md) for the documentation index.
-The host-agnostic core, filesystem record lifecycle, `fbcs` CLI, and stdio MCP server live
-in [`@miorin/file-based-context-switching`](../../packages/file-based-context-switching/README.md).
+The host-agnostic core, filesystem record lifecycle, `fbcc` CLI, and stdio MCP server live
+in [`@miorin/file-based-context-continuation`](../../packages/file-based-context-continuation/README.md).
 
 ## Features
 
@@ -23,10 +23,10 @@ in [`@miorin/file-based-context-switching`](../../packages/file-based-context-sw
   angle-bracket destinations, reference-style links, `file://` URIs, percent-encoded paths,
   and `#L` / `:line` suffixes while ignoring code fences, inline code spans, image embeds,
   trailing-slash directories, URLs, sibling prefixes (such as `tasks-old/` or `archive/tasks/`), and `..` escapes.
-- **One-click reply branching & `/context-branch` command**: Click the **Branch from context files** button
-  on a reply or run `/context-branch` (picker or `/context-branch <record-or-slug>`) to create a new session
-  in the same workspace, insert deduplicated `@file` references in first-seen order, append the opening prompt,
-  and focus the composer without sending.
+- **One-click reply continuation & `/context-continue` command**: Click the **Continue from context files** button
+  on a reply or run `/context-continue` (picker or `/context-continue <record-or-slug>`)
+  to create a new session in the same workspace, insert deduplicated `@file` references in first-seen order,
+  append the opening prompt, and focus the composer without sending.
 - **Optional archive gesture**: Hold `⌥` / `Alt` while clicking the reply button to archive the source session
   after switching.
 
@@ -43,7 +43,7 @@ Open the plugin detail page in DSH to edit the three live settings (changes appl
 ## Limitations
 
 - Reply link matching parses only Markdown links; unlinked plain-text paths and paths in code spans are ignored.
-- `context_records` and `/context-branch` operate only on sessions running on the local execution host.
+- `context_records` and `/context-continue` operate only on sessions running on the local execution host.
 - The Host prompt section leaves `interpolate: false` and expands only `{{dir}}`,
   so custom `{{...}}` braces in user text stay literal and never fail prompt assembly.
 

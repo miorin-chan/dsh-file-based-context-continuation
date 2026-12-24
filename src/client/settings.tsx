@@ -33,49 +33,49 @@ import {
   hasUserOverride,
   validateContextDir,
   type ContextDirError,
-  type ContextSwitchConfig,
-} from '@miorin/file-based-context-switching/core'
+  type ContextContinuationConfig,
+} from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
 import type { LabelKey } from './locales.js'
 
 export interface SettingsInjected {
-  readonly form: ConfigForm<ContextSwitchConfig>
+  readonly form: ConfigForm<ContextContinuationConfig>
 }
 
 type SettingsProps = PluginConfigViewProps & InjectFace<SettingsInjected> & PropsLocale<typeof ENTRY_ID>
 
 const EXTRA_STYLES = `
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-dir-input {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-dir-input {
   width: min(220px, 100%);
   min-width: 120px;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-field-block {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-block {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
   padding: 12px 0;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .knobs-item:last-child > .dsh-fbcs-field-block {
+[data-knobs-scope="${PACKAGE_NAME}"] .knobs-item:last-child > .dsh-fbcc-field-block {
   padding-bottom: 4px;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-field-head {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-head {
   display: flex;
   align-items: flex-start;
   gap: 10px 12px;
   min-width: 0;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-field-action {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-action {
   display: inline-flex;
   flex: none;
   align-items: center;
   margin-inline-start: 4px;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-textarea-wrap {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea-wrap {
   padding-inline-start: 32px;
   min-width: 0;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-textarea {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea {
   box-sizing: border-box;
   display: block;
   width: 100%;
@@ -90,42 +90,42 @@ const EXTRA_STYLES = `
   resize: vertical;
   min-height: 76px;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-textarea-tall {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea-tall {
   min-height: 132px;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-textarea:disabled {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea:disabled {
   opacity: 0.6;
   cursor: default;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-textarea:focus-visible {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-field-feedback {
+[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-feedback {
   margin: 0;
   padding-inline-start: 32px;
 }
 @media (hover: hover) {
-  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-textarea:hover:not(:disabled):not(:focus-visible) {
+  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea:hover:not(:disabled):not(:focus-visible) {
     border-color: var(--dsw-alias-border-l3);
   }
 }
 @media (pointer: coarse) {
-  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-textarea {
+  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea {
     font-size: 16px;
   }
 }
 @container (max-width: 520px) {
-  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-textarea-wrap,
-  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-field-feedback {
+  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea-wrap,
+  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-feedback {
     padding-inline-start: 0;
   }
 }
-[data-dsh-aggregate-member] [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-field-block {
+[data-dsh-aggregate-member] [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-block {
   padding: 6px 0;
 }
-[data-dsh-aggregate-member] [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-textarea-wrap,
-[data-dsh-aggregate-member] [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcs-field-feedback {
+[data-dsh-aggregate-member] [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea-wrap,
+[data-dsh-aggregate-member] [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-feedback {
   padding-inline-start: 0;
 }
 `
@@ -198,7 +198,7 @@ function TextareaKnobRow({
   readonly status: 'loading' | 'ready' | 'unavailable'
   readonly writable: boolean
   readonly tall?: boolean
-  readonly dataAttr: 'data-dsh-fbcs-prompt-input' | 'data-dsh-fbcs-opening-input'
+  readonly dataAttr: 'data-dsh-fbcc-prompt-input' | 'data-dsh-fbcc-opening-input'
   readonly resetAriaLabel: string
   readonly resetTooltip: string
   readonly onSave: (next: string | null) => Promise<boolean>
@@ -231,8 +231,8 @@ function TextareaKnobRow({
 
   return (
     <KnobItem>
-      <div className="dsh-fbcs-field-block" aria-busy={busy || undefined}>
-        <div className="dsh-fbcs-field-head">
+      <div className="dsh-fbcc-field-block" aria-busy={busy || undefined}>
+        <div className="dsh-fbcc-field-head">
           <span className="knobs-icon" aria-hidden="true">{icon}</span>
           <div className="knobs-copy">
             <div className="knobs-title-line">
@@ -242,7 +242,7 @@ function TextareaKnobRow({
             <p id={`${id}-help`} className="knobs-desc">{description}</p>
             {hintText !== undefined && <p className={KNOBS_PREVIEW_CLASS}>{hintText}</p>}
           </div>
-          <div className="dsh-fbcs-field-action">
+          <div className="dsh-fbcc-field-action">
             <ResetButton
               ariaLabel={resetAriaLabel}
               tooltip={resetTooltip}
@@ -258,11 +258,11 @@ function TextareaKnobRow({
             />
           </div>
         </div>
-        <div className="dsh-fbcs-textarea-wrap">
+        <div className="dsh-fbcc-textarea-wrap">
           <textarea
             ref={textareaRef}
             id={id}
-            className={tall ? 'dsh-fbcs-textarea dsh-fbcs-textarea-tall' : 'dsh-fbcs-textarea'}
+            className={tall ? 'dsh-fbcc-textarea dsh-fbcc-textarea-tall' : 'dsh-fbcc-textarea'}
             value={draft}
             disabled={!canEdit}
             {...{ [dataAttr]: '' }}
@@ -292,7 +292,7 @@ function TextareaKnobRow({
         {feedbackKey !== undefined && (
           <p
             id={`${id}-status`}
-            className="knobs-feedback dsh-fbcs-field-feedback"
+            className="knobs-feedback dsh-fbcc-field-feedback"
             role={knobsFeedbackTone(feedbackKey)}
           >
             {t(feedbackKey)}
@@ -304,7 +304,7 @@ function TextareaKnobRow({
 }
 
 function SettingsFormBody({ form, t }: {
-  readonly form: ConfigForm<ContextSwitchConfig>
+  readonly form: ConfigForm<ContextContinuationConfig>
   readonly t: SettingsProps['t']
 }): ReactNode {
   const subscribe = useCallback((listener: () => void) => form.subscribe(listener), [form])
@@ -375,7 +375,7 @@ function SettingsFormBody({ form, t }: {
       scope={PACKAGE_NAME}
       heading={t('settingsTitle')}
       styles={EXTRA_STYLES}
-      data-dsh-fbcs-settings=""
+      data-dsh-fbcc-settings=""
     >
       <KnobRow
         aria-busy={dirBusy || undefined}
@@ -392,7 +392,7 @@ function SettingsFormBody({ form, t }: {
             <Input
               ref={dirInputRef}
               id={dirId}
-              className="dsh-fbcs-dir-input"
+              className="dsh-fbcc-dir-input"
               value={dirDraft}
               disabled={!canEdit}
               aria-invalid={dirError !== null ? 'true' : undefined}
@@ -454,7 +454,7 @@ function SettingsFormBody({ form, t }: {
         status={status}
         writable={writable}
         tall
-        dataAttr="data-dsh-fbcs-prompt-input"
+        dataAttr="data-dsh-fbcc-prompt-input"
         resetAriaLabel={t('resetPrompt')}
         resetTooltip={t('reset')}
         onSave={next => (next === null ? form.unset('promptTemplate') : form.set('promptTemplate', next))}
@@ -472,7 +472,7 @@ function SettingsFormBody({ form, t }: {
         canEdit={canEdit}
         status={status}
         writable={writable}
-        dataAttr="data-dsh-fbcs-opening-input"
+        dataAttr="data-dsh-fbcc-opening-input"
         resetAriaLabel={t('resetOpening')}
         resetTooltip={t('reset')}
         onSave={next => (next === null ? form.unset('openingTemplate') : form.set('openingTemplate', next))}
@@ -482,7 +482,7 @@ function SettingsFormBody({ form, t }: {
   )
 }
 
-export function ContextSwitchSettings(props: SettingsProps): ReactNode {
+export function ContextContinuationSettings(props: SettingsProps): ReactNode {
   if (props.view !== 'page') return null
   return <SettingsFormBody form={props.form} t={props.t} />
 }

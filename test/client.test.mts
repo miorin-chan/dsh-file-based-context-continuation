@@ -10,7 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { DEFAULT_CONFIG, type ContextSwitchConfig } from '@miorin/file-based-context-switching/core'
+import { DEFAULT_CONFIG, type ContextContinuationConfig } from '@miorin/file-based-context-continuation/core'
 
 const CLIENT_JS = readFileSync(resolve(import.meta.dirname, '..', 'client.js'), 'utf8')
 
@@ -110,7 +110,7 @@ function loadClientModule() {
     clearTimeout,
   })
   assert.ok(loaded, 'client.js must register with __ModuleLoader__')
-  assert.equal(loaded.id, '@miorin/dsh-file-based-context-switching')
+  assert.equal(loaded.id, '@miorin/dsh-file-based-context-continuation')
 
   const mod = loaded.factory((specifier: string) => {
     if (specifier === 'react') return React
@@ -121,7 +121,7 @@ function loadClientModule() {
   return mod
 }
 
-function createFakeForm(initial: ConfigFormSnapshot<ContextSwitchConfig>) {
+function createFakeForm(initial: ConfigFormSnapshot<ContextContinuationConfig>) {
   let snapshot = initial
   const listeners = new Set<() => void>()
   const calls: { kind: 'set' | 'unset'; field: string; value?: unknown }[] = []
@@ -130,7 +130,7 @@ function createFakeForm(initial: ConfigFormSnapshot<ContextSwitchConfig>) {
     for (const listener of [...listeners]) listener()
   }
 
-  const form: ConfigForm<ContextSwitchConfig> = {
+  const form: ConfigForm<ContextContinuationConfig> = {
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener)
@@ -150,7 +150,7 @@ function createFakeForm(initial: ConfigFormSnapshot<ContextSwitchConfig>) {
       calls.push({ kind: 'unset', field })
       const userObj = (snapshot.user && typeof snapshot.user === 'object' ? { ...(snapshot.user as Record<string, unknown>) } : {})
       delete userObj[field]
-      const nextVal = { ...(snapshot.value ?? DEFAULT_CONFIG), [field]: DEFAULT_CONFIG[field as keyof ContextSwitchConfig] }
+      const nextVal = { ...(snapshot.value ?? DEFAULT_CONFIG), [field]: DEFAULT_CONFIG[field as keyof ContextContinuationConfig] }
       snapshot = { ...snapshot, value: nextVal, user: userObj, revision: (snapshot.revision ?? 0) + 1 }
       emit()
       return true
@@ -159,7 +159,7 @@ function createFakeForm(initial: ConfigFormSnapshot<ContextSwitchConfig>) {
   return {
     form,
     calls,
-    update(next: ConfigFormSnapshot<ContextSwitchConfig>) {
+    update(next: ConfigFormSnapshot<ContextContinuationConfig>) {
       snapshot = next
       emit()
     },
@@ -168,7 +168,7 @@ function createFakeForm(initial: ConfigFormSnapshot<ContextSwitchConfig>) {
 
 function createMockClient(options: {
   locale?: string
-  form: ConfigForm<ContextSwitchConfig>
+  form: ConfigForm<ContextContinuationConfig>
   createErrorOnce?: Error
 }) {
   let activeLocale = options.locale ?? 'en'
@@ -365,18 +365,18 @@ test('reply action hides without context links, branches with preset fallback, a
           useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
           useAccess: () => true,
           useWorkspaceAccess: () => true,
-          t: client.t('dsh-file-based-context-switching'),
+          t: client.t('dsh-file-based-context-continuation'),
         }))
       })
     }
 
     await renderReply('Just prose and [doc](docs/README.md) outside tasks.')
-    assert.ok(!container.querySelector('[data-dsh-fbcs-trigger]'))
+    assert.ok(!container.querySelector('[data-dsh-fbcc-trigger]'))
 
     await renderReply('Updated [README](tasks/2026-12-24-demo/README.md) and [plan](<tasks/my demo/plan.md>).')
-    const button = container.querySelector<HTMLButtonElement>('[data-dsh-fbcs-trigger]')
-    assert.ok(button, 'branch button must render when tasks/ files are linked')
-    assert.equal(button.getAttribute('data-atlas-landmark'), 'dsh-file-based-context-switching')
+    const button = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')
+    assert.ok(button, 'continue button must render when tasks/ files are linked')
+    assert.equal(button.getAttribute('data-atlas-landmark'), 'dsh-file-based-context-continuation')
     assert.equal(button.getAttribute('data-archive-safe'), '')
 
     await act(async () => {
@@ -420,7 +420,7 @@ test('reply action hides without context links, branches with preset fallback, a
     }
     client.addedRefs.length = 0
     await renderReply('Updated [README](tasks/2026-12-24-demo/README.md).')
-    const worktreeBtn = container.querySelector<HTMLButtonElement>('[data-dsh-fbcs-trigger]')!
+    const worktreeBtn = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')!
     assert.ok(worktreeBtn)
     await act(async () => {
       worktreeBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
@@ -436,7 +436,7 @@ test('reply action hides without context links, branches with preset fallback, a
     await act(async () => { root!.unmount() })
     root = undefined
     client.dispose()
-    assert.ok(!document.querySelector('style[data-plugin="dsh-file-based-context-switching"]'))
+    assert.ok(!document.querySelector('style[data-plugin="dsh-file-based-context-continuation"]'))
   } finally {
     if (root) await act(async () => { root!.unmount() })
     container.innerHTML = ''
@@ -473,19 +473,19 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
         root!.render(React.createElement(Settings, {
           ...injected,
           view,
-          t: client.t('dsh-file-based-context-switching'),
+          t: client.t('dsh-file-based-context-continuation'),
         }))
       })
     }
 
     await renderView('summary')
-    assert.ok(!container.querySelector('[data-dsh-fbcs-settings]'))
+    assert.ok(!container.querySelector('[data-dsh-fbcc-settings]'))
 
     await renderView('page')
-    assert.ok(container.querySelector('[data-dsh-fbcs-settings]'))
+    assert.ok(container.querySelector('[data-dsh-fbcc-settings]'))
 
     const dirInput = container.querySelector<HTMLInputElement>('input')!
-    const openingTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcs-opening-input]')!
+    const openingTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-opening-input]')!
     assert.ok(openingTextarea.value.includes('Read the referenced context files'))
 
     // Switch locale while uncustomized: opening textarea tracks active UI language.

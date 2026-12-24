@@ -10,20 +10,20 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MatchedContextFile } from '@miorin/file-based-context-switching/core'
+import type { MatchedContextFile } from '@miorin/file-based-context-continuation/core'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
-    contextSwitch: unknown
+    contextContinuation: unknown
   }
 }
 
-export interface BranchRequest {
+export interface ContinueRequest {
   readonly sourceSessionId: SessionId
   readonly files: readonly MatchedContextFile[]
   readonly openingText: string
   readonly archiveSource: boolean
-  readonly branchFailedText: string
+  readonly continueFailedText: string
   readonly archiveFailedText: string
 }
 
@@ -58,7 +58,7 @@ export function shouldArchiveOnClick(
   return canArchive && event.altKey && !event.getModifierState?.('AltGraph')
 }
 
-export function createBranchFromContextFilesAction(ctx: Context, signal: AbortSignal) {
+export function createContinueFromContextFilesAction(ctx: Context, signal: AbortSignal) {
   const notifyError = (sessionId: SessionId, message: string): void => {
     if (signal.aborted) return
     const binding = ctx.sessions.binding(sessionId)
@@ -67,7 +67,7 @@ export function createBranchFromContextFilesAction(ctx: Context, signal: AbortSi
     }
   }
 
-  return async (request: BranchRequest): Promise<boolean> => {
+  return async (request: ContinueRequest): Promise<boolean> => {
     if (signal.aborted || request.files.length === 0) return false
     const workspaces = ctx.workspaces.list.getSnapshot()
     const sessions = ctx.sessions.list.getSnapshot()
@@ -95,12 +95,12 @@ export function createBranchFromContextFilesAction(ctx: Context, signal: AbortSi
         }
       }
     } catch {
-      notifyError(request.sourceSessionId, request.branchFailedText)
+      notifyError(request.sourceSessionId, request.continueFailedText)
       return false
     }
 
     try {
-      await ctx.sessions.using(targetId, { source: 'contextSwitch', connection: false, signal }, async (reference) => {
+      await ctx.sessions.using(targetId, { source: 'contextContinuation', connection: false, signal }, async (reference) => {
         signal.throwIfAborted()
         const references: ReferenceInsert[] = request.files.map(file => ({
           source: 'reference',
@@ -130,7 +130,7 @@ export function createBranchFromContextFilesAction(ctx: Context, signal: AbortSi
         }
       })
     } catch {
-      notifyError(request.sourceSessionId, request.branchFailedText)
+      notifyError(request.sourceSessionId, request.continueFailedText)
       return false
     }
 

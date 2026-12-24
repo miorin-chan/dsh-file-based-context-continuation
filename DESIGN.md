@@ -1,4 +1,4 @@
-# 文件化上下文切换（`dsh-file-based-context-switching`）
+# 文件化上下文接续（`dsh-file-based-context-continuation`）
 
 ## 问题与目标
 
@@ -12,21 +12,24 @@
    指导模型把有效工作记录写入用户指定的目录（默认 `tasks`）并在回复结尾引用；
    同时向根会话暴露 `context_records` 工具（`list` / `create` / `establish` / `archive` / `audit`），
    直接复用共享包的记录生命周期能力并跟随实时 `contextDir` 与会话工作目录。
-2. **机械链接匹配、一键分支与 `/context-branch` 命令**：客户端机械解析已完成回复中的 Markdown 文件链接，
-   仅挑出严格位于指定目录内的文件并在动作栏显示「按上下文文件分支」按钮；
-   同时提供八语 `/context-branch` 斜杠命令（选择器与带参直输），
+2. **机械链接匹配、一键接续与 `/context-continue` 命令**：客户端机械解析已完成回复中的 Markdown 文件链接，
+   仅挑出严格位于指定目录内的文件并在动作栏显示「按上下文文件接续」按钮；
+   同时提供八语 `/context-continue` 斜杠命令（选择器与带参直输），
    通过同源 owner 路由读取活跃记录并新建预填 `@file` 引用与开头文字的会话。
+
+选用 *context continuation* 而非 *context switching* 的完整理由见
+[共享包 `DESIGN.md`](../../packages/file-based-context-continuation/DESIGN.md#命名定案为何采用-context-continuation)。
 
 ## 典型体验与默认行为
 
 - **零配置直接可用**：默认目录为 `tasks`，无缝承接工作区现有的 `tasks/YYYY-MM-DD-<slug>/README.md` 约定与配套模板；
   默认开头提示随界面语言自动提供自然文案。
 - **不干扰琐碎对话与子智能体**：提示词、
-  `context_records` 工具与 `/context-branch` 均自动跳过 `origin: 'subagent'` 的非可续聊子智能体，
-  且提示词明确跳过一次性简单问答；没有命中目录内文件链接的回复不显示分支按钮。
+  `context_records` 工具与 `/context-continue` 均自动跳过 `origin: 'subagent'` 的非可续聊子智能体，
+  且提示词明确跳过一次性简单问答；没有命中目录内文件链接的回复不显示接续按钮。
 - **安全与可逆交接**：`context_records` 写入操作（`create` / `establish` / `archive` 且非
   `dryRun`）按 `sandboxPolicy` 校验所有受影响目录（含外部绝对 `contextDir` 及对应归档目录），
-  在 `read-only` 或越界 `workspace-write` 时通过 `approval` 请求单次授权；分支动作默认仅新建并打开草稿、
+  在 `read-only` 或越界 `workspace-write` 时通过 `approval` 请求单次授权；接续动作默认仅新建并打开草稿、
   不自动发送，按住 `⌥`/`Alt` 点击回复按钮可同时归档当前会话。
 - **完全可自定义与暂停**：详情页设置面板支持修改上下文目录（支持相对、嵌套或外部绝对路径）、系统提示词与新对话开头；
   所有宿主提示词、工具与命令均随 live volatile `Config` 即时生效。
@@ -34,12 +37,12 @@
 ## 边界
 
 - 链接匹配只做机械的 Markdown 解析与目录前缀边界校验，不猜测未加链接的纯文本路径。
-- `context_records` 与 `/context-branch` 仅操作本地执行宿主的会话，并拒绝越界路径、符号链接逃逸与非 owner 请求。
+- `context_records` 与 `/context-continue` 仅操作本地执行宿主的会话，并拒绝越界路径、符号链接逃逸与非 owner 请求。
 - 不改动 DSH 本体或私有实现，启停时完整释放提示词段、工具注册、owner 路由、斜杠命令与界面入口。
 - 详情页仅展示一两句简介、一张结果图和原生设置面板，完整说明与限制放在 `README.md` / `README.zh.md`。
-- 本插件作为 DSH 薄适配层，目录校验、提示词模板展开、八语默认开场白、Markdown 链接解析与记录生命周期均复用
-  共享包 [`@miorin/file-based-context-switching`](../../packages/file-based-context-switching/DESIGN.md)；
-  CLI（`fbcs`）与 stdio MCP Server 归属该共享包。
+- 本插件作为 DSH 薄适配层，目录校验、提示词模板展开、八语默认开场白、Markdown 链接解析与记录生命周期均复
+  用共享包 [`@miorin/file-based-context-continuation`](../../packages/file-based-context-continuation/DESIGN.md)；
+  CLI（`fbcc`）与 stdio MCP Server 归属该共享包。
 
 ## 验收标准
 
@@ -48,8 +51,8 @@
 - `context_records` 在任意 `contextDir`（默认 `tasks`、嵌套 `docs/context` 或外部绝对路径）下均能完成 `list`、
   `create`、`establish`、`archive` 与 `audit`，并在 `read-only` 或外部目录 `workspace-write` 下触发审批门控、
   拒绝非本地执行宿主。
-- `/context-branch` 在八种语言中均可被搜索命中，
-  支持 `popupSelect` 列表选择与 `/context-branch <记录名或短名>` 带参直输，拒绝未知记录与附件且不误发普通聊天消息。
-- 回复未链接指定目录内文件时，回复动作栏不渲染分支按钮；命中合法文件链接时渲染按钮，
+- `/context-continue` 在八种语言中均可被搜索命中，
+  支持 `popupSelect` 列表选择与 `/context-continue <记录名或短名>` 带参直输，拒绝未知记录与附件且不误发普通聊天消息。
+- 回复未链接指定目录内文件时，回复动作栏不渲染接续按钮；命中合法文件链接时渲染按钮，
   点击在同工作区新建会话并预填去重 `@file` 引用与开头文字（`⌥`/`Alt` 点击尝试归档原会话）。
 - 在详情页修改上下文目录、系统提示词或新对话开头后无需重启即可生效；停用插件后所有注册项全部撤回。

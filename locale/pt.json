@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Troca de contexto por arquivos",
-    "description": "Orienta o modelo a registrar o progresso em uma pasta definida e citar esses arquivos; adiciona um botão sob a resposta para abrir uma nova sessão preenchida com os arquivos e uma abertura."
+    "title": "Continuação de contexto por arquivos",
+    "description": "Orienta o modelo a registrar o progresso em uma pasta definida e citar esses arquivos; adiciona um botão sob a resposta e /context-continue para abrir uma nova sessão preenchida com os arquivos e uma abertura."
   }
 }

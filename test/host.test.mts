@@ -6,7 +6,7 @@ import test from 'node:test'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { DEFAULT_PROMPT_TEMPLATE } from '@miorin/file-based-context-switching/core'
+import { DEFAULT_PROMPT_TEMPLATE } from '@miorin/file-based-context-continuation/core'
 import { apply, Config, inject, name, type HostConfig } from '../index.js'
 import { PROMPT_RETIREMENT, PROMPT_SECTION_NAME, RECORDS_API_PATH, TOOL_NAME } from '../lib/dsh.js'
 
@@ -86,7 +86,7 @@ function createMockHost(options: {
   }
 
   const ctx = {
-    fiber: { id: 'fbcs-fiber' },
+    fiber: { id: 'fbcc-fiber' },
     get(key: string) {
       return services[key]
     },
@@ -214,7 +214,7 @@ function makeExec(agent: unknown): ToolRunContext {
 }
 
 test('Host plugin registers section, disables auto settings page, skips subagents, and cleans up', () => {
-  assert.equal(name, 'dsh-file-based-context-switching')
+  assert.equal(name, 'dsh-file-based-context-continuation')
   assert.deepEqual(inject, ['systemPrompt'])
   assert.ok(Config)
 
@@ -274,8 +274,8 @@ test('Host plugin registers section, disables auto settings page, skips subagent
 })
 
 test('context_records tool supports full lifecycle across live contextDir changes and excludes subagents', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'fbcs-host-ws-'))
-  const externalBase = mkdtempSync(join(tmpdir(), 'fbcs-host-ext-'))
+  const root = mkdtempSync(join(tmpdir(), 'fbcc-host-ws-'))
+  const externalBase = mkdtempSync(join(tmpdir(), 'fbcc-host-ext-'))
   const externalCtx = join(externalBase, 'vault-context')
   try {
     const dir = makeVolatile('docs/context')
@@ -343,7 +343,7 @@ test('context_records tool supports full lifecycle across live contextDir change
 })
 
 test('context_records honors read-only approval grants and danger-full-access', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'fbcs-host-ro-'))
+  const root = mkdtempSync(join(tmpdir(), 'fbcc-host-ro-'))
   try {
     const roApproved = createMockHost({ sessionCwd: root, sandboxMode: 'read-only', approvalOutcome: 'allowed-once' })
     apply(roApproved.ctx, { contextDir: 'notes' })
@@ -371,7 +371,7 @@ test('context_records honors read-only approval grants and danger-full-access', 
 })
 
 test('records owner route serves list and handoff and rejects invalid or excluded requests', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'fbcs-host-route-'))
+  const root = mkdtempSync(join(tmpdir(), 'fbcc-host-route-'))
   try {
     mkdirSync(join(root, 'records', '2026-12-24-demo'), { recursive: true })
     writeFileSync(join(root, 'records', '2026-12-24-demo', 'README.md'), '# Demo Record\n- Status: in-progress\n', 'utf8')

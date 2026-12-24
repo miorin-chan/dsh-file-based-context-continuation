@@ -98,9 +98,9 @@ importers:
       '@miorin/dsh-plugin-knobs-ui':
         specifier: 0.1.3
         version: 0.1.3(react@19.3.1)
-      '@miorin/file-based-context-switching':
-        specifier: link:../../packages/file-based-context-switching
-        version: link:../../packages/file-based-context-switching
+      '@miorin/file-based-context-continuation':
+        specifier: link:../../packages/file-based-context-continuation
+        version: link:../../packages/file-based-context-continuation
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5

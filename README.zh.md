@@ -1,12 +1,12 @@
-# 文件化上下文切换
+# 文件化上下文接续
 
 通过可自定义的宿主系统提示词引导模型把有效工作记录写入指定目录（默认 `tasks`），
-向根会话暴露适配任意目录的 `context_records` 生命周期工具，并提供回复动作栏分支按钮与 `/context-branch` 斜杠命令，
+向根会话暴露适配任意目录的 `context_records` 生命周期工具，并提供回复动作栏接续按钮与 `/context-continue` 斜杠命令，
 一键新建会话并预填 `@file` 引用与开头提示。
 
 产品目标与验收标准见 [DESIGN.md](DESIGN.md)，文档索引见 [docs/README.md](docs/README.md)。
-宿主无关核心逻辑、文件系统记录生命周期、`fbcs` CLI 与 stdio MCP Server 由共享包
-[`@miorin/file-based-context-switching`](../../packages/file-based-context-switching/README.zh.md) 提供。
+宿主无关核心逻辑、文件系统记录生命周期、`fbcc` CLI 与 stdio MCP Server 由共享包
+[`@miorin/file-based-context-continuation`](../../packages/file-based-context-continuation/README.zh.md) 提供。
 
 ## 功能
 
@@ -19,10 +19,10 @@
 - **机械式 Markdown 链接匹配**：解析行内链接、尖括号路径、引用式链接、`file://` URI、
   百分号编码以及 `#L` / `:line` 行号后缀；自动跳过代码块、行内代码、图片嵌入、尾斜杠目录链接、外部 URL、
   越界 `..` 路径及相似前缀（如 `tasks-old/`、`archive/tasks/`）。
-- **一键分支按钮与 `/context-branch` 命令**：点击回复动作栏的**按上下文文件分支**按钮，
-  或使用 `/context-branch`（选择器及 `/context-branch <记录名或短名>`），
+- **一键接续按钮与 `/context-continue` 命令**：点击回复动作栏的**按上下文文件接续**按钮，
+  或使用 `/context-continue`（选择器及 `/context-continue <记录名或短名>`），
   即可在同工作区创建新会话并插入去重后的 `@file` 原子引用与开头提示，聚焦输入框且不自动发送。
-- **顺手归档原会话**：按住 `⌥` / `Alt` 点击回复分支按钮会在切换到新会话后尝试归档原会话。
+- **顺手归档原会话**：按住 `⌥` / `Alt` 点击回复接续按钮会在切换到新会话后尝试归档原会话。
 
 ## 设置项
 
@@ -37,7 +37,7 @@
 ## 限制
 
 - 回复按钮仅匹配 Markdown 链接，不猜测纯文本或代码片段里的路径。
-- `context_records` 与 `/context-branch` 仅适用于本地执行宿主上的会话。
+- `context_records` 与 `/context-continue` 仅适用于本地执行宿主上的会话。
 - 提示词段使用 `interpolate: false` 并仅自行展开 `{{dir}}`，因此自定义文本里的其他 `{{...}}` 花括号会原样保留，
   不会触发组装报错。
 

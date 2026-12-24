@@ -1,8 +1,8 @@
 /**
- * Registers the localized `/context-branch` client slash command via
+ * Registers the localized `/context-continue` client slash command via
  * `commandUi` (`popupSelect`) plus exact-match argument claiming via
- * `inputTriggers` so both picker selection and `/context-branch <record>`
- * reuse the owner fetch route and shared `branch()` action.
+ * `inputTriggers` so both picker selection and `/context-continue <record>`
+ * reuse the owner fetch route and shared `continueFromContext()` action.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,13 +11,13 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { CommandUiContract, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { CommandClaim, InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { resolveOpeningText, type MatchedContextFile } from '@miorin/file-based-context-switching/core'
-import { BRANCH_COMMAND_NAME, ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
-import type { createBranchFromContextFilesAction } from './branch.js'
-import { ContextBranchIcon } from './icon.js'
+import { resolveOpeningText, type MatchedContextFile } from '@miorin/file-based-context-continuation/core'
+import { CONTINUE_COMMAND_NAME, ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
+import type { createContinueFromContextFilesAction } from './continue.js'
+import { ContextContinueIcon } from './icon.js'
 import { namespace } from './locales.js'
 
-const COMMAND_TOKEN = `/${BRANCH_COMMAND_NAME}`
+const COMMAND_TOKEN = `/${CONTINUE_COMMAND_NAME}`
 
 interface RecordRow {
   readonly name: string
@@ -32,14 +32,14 @@ export interface CommandConfigSnapshot {
   readonly hasOpeningOverride: boolean
 }
 
-export interface ContextBranchCommandDeps {
+export interface ContextContinueCommandDeps {
   readonly locale: Pick<LocaleRuntime, 'bind'>
   readonly sessions: Pick<ISessions, 'subagentAddress' | 'sessionOf' | 'binding'>
   readonly commandUi: Pick<CommandUiContract, 'register' | 'dismiss'>
   readonly inputTriggers: Pick<InputTriggerServiceContract, 'registerSource'>
   readonly effect: Context['effect']
   readonly getConfig: () => CommandConfigSnapshot
-  readonly branch: ReturnType<typeof createBranchFromContextFilesAction>
+  readonly continueFromContext: ReturnType<typeof createContinueFromContextFilesAction>
   readonly fetchImpl?: typeof fetch
 }
 
@@ -61,13 +61,13 @@ function isMatchedFile(value: unknown): value is MatchedContextFile {
     && typeof (value as { mention?: unknown }).mention === 'string'
 }
 
-/** Register `/context-branch` picker and parameterized direct-entry input trigger. */
-export function registerContextBranchCommand(deps: ContextBranchCommandDeps): void {
+/** Register `/context-continue` picker and parameterized direct-entry input trigger. */
+export function registerContextContinueCommand(deps: ContextContinueCommandDeps): void {
   const lifetime = new AbortController()
   const t = deps.locale.bind(namespace)
   const doFetch = deps.fetchImpl ?? fetch
 
-  const isBranchable = (sessionId: SessionId): boolean => {
+  const isContinuable = (sessionId: SessionId): boolean => {
     if (lifetime.signal.aborted) return false
     const addr = deps.sessions.subagentAddress(sessionId)
     return addr === undefined || addr.mode === 'continuable'
@@ -121,8 +121,8 @@ export function registerContextBranchCommand(deps: ContextBranchCommandDeps): vo
     })
   }
 
-  async function handoffAndBranch(sessionId: SessionId, task: string, signal?: AbortSignal): Promise<void> {
-    if (!isBranchable(sessionId)) throw new Error(t('commandUnavailable'))
+  async function handoffAndContinue(sessionId: SessionId, task: string, signal?: AbortSignal): Promise<void> {
+    if (!isContinuable(sessionId)) throw new Error(t('commandUnavailable'))
     const data = await post({ action: 'handoff', sessionId, task }, signal)
     if (data.ok !== true) {
       if (data.reason === 'not-found') throw new Error(t('commandNotFound', { task }))
@@ -137,24 +137,24 @@ export function registerContextBranchCommand(deps: ContextBranchCommandDeps): vo
       hasOpeningOverride: cfg.hasOpeningOverride,
       localizedDefaultOpening: t('defaultOpening'),
     })
-    const ok = await deps.branch({
+    const ok = await deps.continueFromContext({
       sourceSessionId: sessionId,
       files,
       openingText,
       archiveSource: false,
-      branchFailedText: t('branchFailed'),
+      continueFailedText: t('continueFailed'),
       archiveFailedText: t('archiveFailed'),
     })
-    if (!ok) throw new Error(t('branchFailed'))
+    if (!ok) throw new Error(t('continueFailed'))
   }
 
   deps.effect(() => {
     const dispose = deps.commandUi.register({
-      name: BRANCH_COMMAND_NAME,
-      icon: ContextBranchIcon,
+      name: CONTINUE_COMMAND_NAME,
+      icon: ContextContinueIcon,
       label: () => t('commandLabel'),
       description: () => t('commandDescription'),
-      available: ({ sessionId }) => isBranchable(sessionId),
+      available: ({ sessionId }) => isContinuable(sessionId),
       ui: {
         kind: 'popupSelect',
         searchLabels: () => ({
@@ -164,20 +164,20 @@ export function registerContextBranchCommand(deps: ContextBranchCommandDeps): vo
         }),
         options: ({ sessionId }, signal) => loadOptions(sessionId, signal),
         async onSelect(option, { sessionId }) {
-          await handoffAndBranch(sessionId, option.id)
+          await handoffAndContinue(sessionId, option.id)
         },
       },
     })
     return () => {
       lifetime.abort()
-      deps.commandUi.dismiss(BRANCH_COMMAND_NAME)
+      deps.commandUi.dismiss(CONTINUE_COMMAND_NAME)
       dispose()
     }
   }, `${ENTRY_ID}: command picker`)
 
   function claim(sessionId: SessionId): CommandClaim {
     return {
-      name: BRANCH_COMMAND_NAME,
+      name: CONTINUE_COMMAND_NAME,
       token: `${COMMAND_TOKEN} `,
       hint: t('commandHint'),
       async submit(args, actx, attachments) {
@@ -189,10 +189,10 @@ export function registerContextBranchCommand(deps: ContextBranchCommandDeps): vo
           return { kind: 'error', text: t('commandUnavailable') }
         }
         try {
-          await handoffAndBranch(sessionId, task)
+          await handoffAndContinue(sessionId, task)
           return { kind: 'success', text: t('commandSuccess') }
         } catch (error) {
-          return { kind: 'error', text: error instanceof Error ? error.message : t('branchFailed') }
+          return { kind: 'error', text: error instanceof Error ? error.message : t('continueFailed') }
         }
       },
     }
@@ -206,7 +206,7 @@ export function registerContextBranchCommand(deps: ContextBranchCommandDeps): vo
     matchSpace: ({ sessionId }, token) => (token === COMMAND_TOKEN ? { claim: claim(sessionId) } : undefined),
     matchClaim: async ({ sessionId }, token) => (token === COMMAND_TOKEN ? claim(sessionId) : undefined),
     async matchEnter({ sessionId }, line, signal, envelope) {
-      if (line === COMMAND_TOKEN && !isBranchable(sessionId)) throw new Error(t('commandUnavailable'))
+      if (line === COMMAND_TOKEN && !isContinuable(sessionId)) throw new Error(t('commandUnavailable'))
       if (!line.startsWith(COMMAND_TOKEN) || !/^\s/u.test(line.slice(COMMAND_TOKEN.length))) return undefined
       signal.throwIfAborted()
       if (envelope.attachments) throw new Error(t('commandAttachmentsUnsupported'))

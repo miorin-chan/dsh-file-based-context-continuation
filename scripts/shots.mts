@@ -58,7 +58,7 @@ export default {
         await sendMessage(page, prompt, locale)
         await page.waitFor(`Boolean(${chatNode('README.md')}) && Boolean(${chatNode('plan.md')})`, 30_000)
         await page.hover(chatNode('README.md'))
-        await clickControl(page, bySel('.dsh-fbcs-btn'), 'Branch from context files')
+        await clickControl(page, bySel('.dsh-fbcc-btn'), 'Continue from context files')
         await page.waitFor(
           `(${editor})?.innerText.includes('README.md') && (${editor})?.innerText.includes('plan.md') && (${editor})?.innerText.includes(${JSON.stringify(opening)}) && !(${chatNode(replyMarker)})`,
           20_000,

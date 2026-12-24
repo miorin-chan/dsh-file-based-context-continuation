@@ -1,5 +1,5 @@
 /**
- * Root-agent `context_records` tool exposing `@miorin/file-based-context-switching/node`
+ * Root-agent `context_records` tool exposing `@miorin/file-based-context-continuation/node`
  * lifecycle operations bound to the plugin's live `contextDir` setting and the
  * calling session's local working directory.
  */
@@ -24,7 +24,7 @@ import {
   type CreateTaskResult,
   type EstablishTaskResult,
   type TaskRecordSummary,
-} from '@miorin/file-based-context-switching/node'
+} from '@miorin/file-based-context-continuation/node'
 import { TOOL_NAME } from '../lib/dsh.js'
 
 /** Narrow structural session shape checked for subagent exclusion. */

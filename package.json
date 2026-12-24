@@ -1,9 +1,9 @@
 {
-  "name": "@miorin/dsh-file-based-context-switching",
+  "name": "@miorin/dsh-file-based-context-continuation",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Prompts the model to record task progress in a designated folder and cite those files; adds a reply action to branch a new session with them prefilled.",
+  "description": "Prompts the model to record task progress in a designated folder and cite those files; adds a reply action and /context-continue command to continue in a prefilled new session.",
   "type": "module",
   "keywords": [
     "deepseek-harness",
@@ -12,7 +12,8 @@
     "context",
     "session",
     "tasks",
-    "branch",
+    "continuation",
+    "continue",
     "prompt"
   ],
   "exports": {
@@ -104,7 +105,7 @@
     "@deepseek-ai/dsh-workspace": "0.4.0-alpha.1",
     "@deepseek-ai/schemastery": "3.20.2-alpha.3",
     "@miorin/dsh-plugin-knobs-ui": "0.1.3",
-    "@miorin/file-based-context-switching": "link:../../packages/file-based-context-switching",
+    "@miorin/file-based-context-continuation": "link:../../packages/file-based-context-continuation",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

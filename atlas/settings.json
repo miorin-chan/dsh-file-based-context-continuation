@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "owner": "@miorin/dsh-file-based-context-switching",
+  "owner": "@miorin/dsh-file-based-context-continuation",
   "items": [
     {
       "id": "enabled",
@@ -8,7 +8,7 @@
       "group": "@miorin/dsh-atlas-profile#sessions",
       "surface": ["chat", "composer"],
       "landmark": {
-        "anchor": "dsh-file-based-context-switching",
+        "anchor": "dsh-file-based-context-continuation",
         "text": {
           "de": "Aktion unter Antworten mit Links in den Kontextordner",
           "en": "Reply action shown when a message links files in the context folder",
@@ -17,7 +17,7 @@
           "ja": "コンテキストフォルダ内のリンクを含む返信に表示されるアクション",
           "pt": "Ação sob respostas com links na pasta de contexto",
           "ru": "Кнопка под ответами со ссылками на файлы в папке контекста",
-          "zh": "回复引用上下文目录内文件时显示的分支按钮"
+          "zh": "回复引用上下文目录内文件时显示的接续按钮"
         },
         "when": {
           "de": "Wenn eine Antwort eine Datei im festgelegten Kontextordner verlinkt",
@@ -31,14 +31,14 @@
         }
       },
       "title": {
-        "de": "Dateibasierter Kontextwechsel",
-        "en": "File-based context switching",
-        "es": "Cambio de contexto por archivos",
-        "fr": "Changement de contexte par fichiers",
-        "ja": "ファイルベースのコンテキスト切り替え",
-        "pt": "Troca de contexto por arquivos",
-        "ru": "Переключение контекста через файлы",
-        "zh": "文件化上下文切换"
+        "de": "Dateibasierte Kontextfortsetzung",
+        "en": "File-based context continuation",
+        "es": "Continuación de contexto por archivos",
+        "fr": "Continuation de contexte par fichiers",
+        "ja": "ファイルベースのコンテキスト継続",
+        "pt": "Continuação de contexto por arquivos",
+        "ru": "Продолжение контекста через файлы",
+        "zh": "文件化上下文接续"
       },
       "options": [
         {

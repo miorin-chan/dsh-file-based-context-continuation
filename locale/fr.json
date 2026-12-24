@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Changement de contexte par fichiers",
-    "description": "Invite le modèle à consigner l’avancement dans un dossier dédié et à citer ces fichiers ; ajoute un bouton sous la réponse pour ouvrir une nouvelle session préremplie avec ces fichiers et une amorce."
+    "title": "Continuation de contexte par fichiers",
+    "description": "Invite le modèle à consigner l’avancement dans un dossier dédié et à citer ces fichiers ; ajoute un bouton sous la réponse et /context-continue pour ouvrir une nouvelle session préremplie avec ces fichiers et une amorce."
   }
 }

@@ -6,8 +6,8 @@ import vm from 'node:vm'
 import React from 'react'
 import * as jsxRuntime from 'react/jsx-runtime'
 import type { Context } from '@deepseek-ai/cordis'
-import { DEFAULT_OPENINGS } from '@miorin/file-based-context-switching/core'
-import { BRANCH_COMMAND_NAME, RECORDS_API_PATH } from '../lib/dsh.js'
+import { DEFAULT_OPENINGS } from '@miorin/file-based-context-continuation/core'
+import { CONTINUE_COMMAND_NAME, RECORDS_API_PATH } from '../lib/dsh.js'
 import { createCommandTest } from './command-test.mts'
 
 const CLIENT_JS = readFileSync(resolve(import.meta.dirname, '..', 'client.js'), 'utf8')
@@ -159,7 +159,7 @@ function makeHarness(options: {
   }
 }
 
-test('/context-branch searches in zh/en, opens popup picker, and branches selected record', async () => {
+test('/context-continue searches in zh/en, opens popup picker, and continues selected record', async () => {
   const h = makeHarness({
     locale: 'zh',
     records: [
@@ -168,16 +168,16 @@ test('/context-branch searches in zh/en, opens popup picker, and branches select
   })
   try {
     await h.app.edit('/上下文')
-    assert.equal(h.app.rows().find(r => r.highlighted)?.name, BRANCH_COMMAND_NAME)
+    assert.equal(h.app.rows().find(r => r.highlighted)?.name, CONTINUE_COMMAND_NAME)
 
-    await h.app.edit('/context-branch')
-    assert.equal(h.app.rows().find(r => r.highlighted)?.name, BRANCH_COMMAND_NAME)
+    await h.app.edit('/context-continue')
+    assert.equal(h.app.rows().find(r => r.highlighted)?.name, CONTINUE_COMMAND_NAME)
 
     await h.app.setLocale('en')
-    await h.app.edit('/branch')
-    assert.equal(h.app.rows().find(r => r.highlighted)?.name, BRANCH_COMMAND_NAME)
+    await h.app.edit('/continue')
+    assert.equal(h.app.rows().find(r => r.highlighted)?.name, CONTINUE_COMMAND_NAME)
 
-    h.app.pick(BRANCH_COMMAND_NAME)
+    h.app.pick(CONTINUE_COMMAND_NAME)
     await h.app.flush()
     await new Promise(resolveTick => setTimeout(resolveTick, 10))
     const state = h.app.popupState()
@@ -196,7 +196,7 @@ test('/context-branch searches in zh/en, opens popup picker, and branches select
   }
 })
 
-test('/context-branch direct argument branches, rejects unknown records and attachments without sending chat', async () => {
+test('/context-continue direct argument continues, rejects unknown records and attachments without sending chat', async () => {
   const h = makeHarness({
     locale: 'zh',
     records: [
@@ -205,7 +205,7 @@ test('/context-branch direct argument branches, rejects unknown records and atta
   })
   try {
     // Unknown record returns error and preserves draft.
-    await h.app.edit('/context-branch missing')
+    await h.app.edit('/context-continue missing')
     const missingClaim = await h.app.adjudicate()
     assert.ok(missingClaim && 'claim' in missingClaim)
     const missingResult = await missingClaim.claim.submit('missing', h.app.actx, [])

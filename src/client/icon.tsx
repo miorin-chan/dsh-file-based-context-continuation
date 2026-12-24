@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react'
 
 /**
- * Context-file branch icon: dog-eared document silhouette with transparent
+ * Context-file continuation icon: dog-eared document silhouette with transparent
  * fold/line cutouts paired with the lower-right shrunk Fork geometry shared
  * with `@miorin/dsh-session-mention` and `@miorin/dsh-session-distill`.
  */
-export function ContextBranchIcon({
+export function ContextContinueIcon({
   size,
   className,
 }: {

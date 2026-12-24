@@ -1,8 +1,8 @@
 # Activates the bundle. The Host half injects the configurable system prompt
 # section, disables the auto-generated settings page, exposes the root-only
-# `context_records` tool, and serves the `/context-branch` owner route; the
-# Client half adds the reply branch action, `/context-branch` slash command,
-# and detail-page settings panel.
+# `context_records` tool, and serves the `/context-continue` owner route; the
+# Client half adds the reply continuation action, `/context-continue` slash
+# command, and detail-page settings panel.
 - insert:
-    - id: dsh-file-based-context-switching
-      name: '@miorin/dsh-file-based-context-switching'
+    - id: dsh-file-based-context-continuation
+      name: '@miorin/dsh-file-based-context-continuation'

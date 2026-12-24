@@ -1,5 +1,5 @@
 /**
- * Client half of `@miorin/dsh-file-based-context-switching`.
+ * Client half of `@miorin/dsh-file-based-context-continuation`.
  *
  * Contributes:
  * 1. `conversation.chat.assistant-actions` button (`order: 32`) shown only when
@@ -35,15 +35,15 @@ import {
   hasUserOverride,
   normalizeContextDir,
   resolveOpeningText,
-  type ContextSwitchConfig,
+  type ContextContinuationConfig,
   type MatchedContextFile,
-} from '@miorin/file-based-context-switching/core'
+} from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
-import { createBranchFromContextFilesAction, sessionWorkingDirectory, shouldArchiveOnClick } from './branch.js'
-import { registerContextBranchCommand } from './commands.js'
-import { ContextBranchIcon } from './icon.js'
+import { createContinueFromContextFilesAction, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
+import { registerContextContinueCommand } from './commands.js'
+import { ContextContinueIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
-import { ContextSwitchSettings } from './settings.js'
+import { ContextContinuationSettings } from './settings.js'
 
 const ASSISTANT_ACTIONS_SLOT = 'conversation.chat.assistant-actions'
 const CONFIG_SLOT = 'plugins.bundle.config'
@@ -61,7 +61,7 @@ const DEFAULT_MIRROR: ConfigMirrorSnapshot = {
   hasOpeningOverride: false,
 }
 
-function mirrorFromForm(form: ConfigForm<ContextSwitchConfig> | undefined): ConfigMirrorSnapshot {
+function mirrorFromForm(form: ConfigForm<ContextContinuationConfig> | undefined): ConfigMirrorSnapshot {
   if (form === undefined) return DEFAULT_MIRROR
   const snap = form.getSnapshot()
   return {
@@ -74,7 +74,7 @@ function mirrorFromForm(form: ConfigForm<ContextSwitchConfig> | undefined): Conf
 }
 
 const STYLES = `
-.dsh-fbcs-btn {
+.dsh-fbcc-btn {
   --size: calc(28px + var(--dsh-content-font-delta, 0px));
   display: inline-flex;
   align-items: center;
@@ -88,25 +88,25 @@ const STYLES = `
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-fbcs-btn svg {
+.dsh-fbcc-btn svg {
   flex: none;
   width: calc(16px + var(--dsh-content-font-delta, 0px));
   height: calc(16px + var(--dsh-content-font-delta, 0px));
 }
-.dsh-fbcs-btn:disabled {
+.dsh-fbcc-btn:disabled {
   cursor: progress;
   opacity: 0.5;
 }
 @media (hover: hover) {
-  .dsh-fbcs-btn:hover:not(:disabled) {
+  .dsh-fbcc-btn:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover);
     color: var(--dsw-alias-label-secondary);
   }
 }
-.dsh-fbcs-btn:active:not(:disabled) {
+.dsh-fbcc-btn:active:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-active);
 }
-.dsh-fbcs-btn:focus-visible {
+.dsh-fbcc-btn:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
@@ -147,24 +147,24 @@ interface ActionInjected {
     readonly subscribe: (listener: () => void) => () => void
     readonly getSnapshot: () => ConfigMirrorSnapshot
   }
-  readonly branch: ReturnType<typeof createBranchFromContextFilesAction>
+  readonly continueFromContext: ReturnType<typeof createContinueFromContextFilesAction>
 }
 
 type ActionProps = PropsRuntime<typeof ASSISTANT_ACTIONS_SLOT> & PropsLocale<typeof namespace> & ActionInjected
 
-function BranchButton({
+function ContinueButton({
   sessionId,
   files,
   config,
   canArchive,
-  branch,
+  continueFromContext,
   t,
 }: {
   readonly sessionId: SessionId
   readonly files: readonly MatchedContextFile[]
   readonly config: ConfigMirrorSnapshot
   readonly canArchive: boolean
-  readonly branch: ActionInjected['branch']
+  readonly continueFromContext: ActionInjected['continueFromContext']
   readonly t: ActionProps['t']
 }): ReactNode {
   const [busy, setBusy] = useState(false)
@@ -186,10 +186,10 @@ function BranchButton({
     <Tooltip label={tooltipLabel} side="bottom">
       <button
         type="button"
-        className="dsh-fbcs-btn"
+        className="dsh-fbcc-btn"
         data-archive-safe=""
         data-atlas-landmark={ENTRY_ID}
-        data-dsh-fbcs-trigger=""
+        data-dsh-fbcc-trigger=""
         data-action-ongoing={busy || undefined}
         aria-label={t('actionLabel')}
         aria-busy={busy || undefined}
@@ -204,12 +204,12 @@ function BranchButton({
             localizedDefaultOpening: t('defaultOpening'),
           })
           try {
-            await branch({
+            await continueFromContext({
               sourceSessionId: sessionId,
               files,
               openingText,
               archiveSource: shouldArchiveOnClick(event, canArchive),
-              branchFailedText: t('branchFailed'),
+              continueFailedText: t('continueFailed'),
               archiveFailedText: t('archiveFailed'),
             })
           } finally {
@@ -217,7 +217,7 @@ function BranchButton({
           }
         }}
       >
-        <ContextBranchIcon />
+        <ContextContinueIcon />
       </button>
     </Tooltip>
   )
@@ -238,7 +238,7 @@ function GlobalCreateGate(props: {
   return props.useAccess('session/create') ? props.children : null
 }
 
-function ContextBranchAction(props: ActionProps): ReactNode {
+function ContextContinueAction(props: ActionProps): ReactNode {
   const {
     sessionId,
     messageId,
@@ -249,7 +249,7 @@ function ContextBranchAction(props: ActionProps): ReactNode {
     useAccess,
     useWorkspaceAccess,
     configStore,
-    branch,
+    continueFromContext,
     t,
   } = props
   const cachedNodeKey = useRef<string | null>(null)
@@ -270,12 +270,12 @@ function ContextBranchAction(props: ActionProps): ReactNode {
   if (files.length === 0) return null
 
   const button = (
-    <BranchButton
+    <ContinueButton
       sessionId={sessionId}
       files={files}
       config={config}
       canArchive={canArchive}
-      branch={branch}
+      continueFromContext={continueFromContext}
       t={t}
     />
   )
@@ -307,7 +307,7 @@ export function apply(ctx: Context): void {
     return () => { style.remove() }
   }, `${ENTRY_ID}: styles`)
 
-  let configForm: ConfigForm<ContextSwitchConfig> | undefined
+  let configForm: ConfigForm<ContextContinuationConfig> | undefined
   let currentConfig: ConfigMirrorSnapshot = DEFAULT_MIRROR
   const configListeners = new Set<() => void>()
 
@@ -331,7 +331,7 @@ export function apply(ctx: Context): void {
   }
 
   ctx.inject(['slots', 'locale', 'configForms'], (scope) => {
-    const form = scope.configForms.get<ContextSwitchConfig>(ENTRY_ID)
+    const form = scope.configForms.get<ContextContinuationConfig>(ENTRY_ID)
     configForm = form
     refreshConfig()
 
@@ -351,19 +351,19 @@ export function apply(ctx: Context): void {
       key: PACKAGE_NAME,
       locale: namespace,
       inject: () => ({ form }),
-    }, ContextSwitchSettings)), `${ENTRY_ID}: settings`)
+    }, ContextContinuationSettings)), `${ENTRY_ID}: settings`)
   })
 
   ctx.effect(() => {
     const lifetime = new AbortController()
-    const branch = createBranchFromContextFilesAction(ctx, lifetime.signal)
+    const continueFromContext = createContinueFromContextFilesAction(ctx, lifetime.signal)
     const disposeAction = ctx.slots.inject(ASSISTANT_ACTIONS_SLOT, () => ctx.slots.register({
       name: ASSISTANT_ACTIONS_SLOT,
       id: ENTRY_ID,
       order: 32,
       locale: namespace,
-      inject: () => ({ configStore, branch }),
-    }, ContextBranchAction))
+      inject: () => ({ configStore, continueFromContext }),
+    }, ContextContinueAction))
     return () => {
       lifetime.abort()
       disposeAction()
@@ -373,15 +373,15 @@ export function apply(ctx: Context): void {
   ctx.inject(['commandUi', 'inputTriggers'], (scope) => {
     const lifetime = new AbortController()
     scope.effect(() => () => { lifetime.abort() }, `${ENTRY_ID}: command lifetime`)
-    const branch = createBranchFromContextFilesAction(ctx, lifetime.signal)
-    registerContextBranchCommand({
+    const continueFromContext = createContinueFromContextFilesAction(ctx, lifetime.signal)
+    registerContextContinueCommand({
       locale: ctx.locale,
       sessions: ctx.sessions,
       commandUi: scope.commandUi,
       inputTriggers: scope.inputTriggers,
       effect: scope.effect.bind(scope),
       getConfig: () => configStore.getSnapshot(),
-      branch,
+      continueFromContext,
     })
   })
 }
