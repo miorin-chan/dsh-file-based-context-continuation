@@ -107,7 +107,7 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
     if (data.ok !== true || !Array.isArray(data.records)) {
       throw new Error(t('commandLoadFailed'))
     }
-    const rows = data.records.filter(isRecordRow)
+    const rows = [...data.records.filter(isRecordRow)].sort((a, b) => b.name.localeCompare(a.name))
     return rows.map((record) => {
       const detailParts = [
         record.name,

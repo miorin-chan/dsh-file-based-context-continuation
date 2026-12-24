@@ -163,6 +163,7 @@ test('/context-continue searches in zh/en, opens popup picker, and continues sel
   const h = makeHarness({
     locale: 'zh',
     records: [
+      { name: '2026-11-18-older', title: '更早记录', files: ['README.md'], hasPlaceholder: false },
       { name: '2026-12-24-auth', title: '登录流程排查', files: ['README.md', 'plan.md'], hasPlaceholder: true },
     ],
   })
@@ -181,8 +182,9 @@ test('/context-continue searches in zh/en, opens popup picker, and continues sel
     await h.app.flush()
     await new Promise(resolveTick => setTimeout(resolveTick, 10))
     const state = h.app.popupState()
-    assert.equal(state.options.length, 1)
+    assert.equal(state.options.length, 2)
     assert.equal(state.options[0]!.id, '2026-12-24-auth')
+    assert.equal(state.options[1]!.id, '2026-11-18-older')
     assert.ok(state.options[0]!.detail?.includes('placeholder'))
 
     await h.app.popup.select(0)

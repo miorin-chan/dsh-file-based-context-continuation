@@ -580,6 +580,21 @@ test('settings panel renders only in page view, validates contextDir, tracks loc
     })
     assert.equal(fakeForm.calls.length, callsAfterReset)
 
+    // Custom prompt + placeholderByDefault=true shows the automatic placeholder rules hint.
+    await act(async () => {
+      placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      promptTextarea.focus()
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(promptTextarea, 'Custom prompt for {{dir}}/')
+      promptTextarea.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      promptTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))
+    })
+    assert.ok(container.textContent?.includes('会自动追加 .deadbeef / establish'))
+
     await act(async () => { root!.unmount() })
     root = undefined
     client.dispose()

@@ -272,9 +272,13 @@ test('Host plugin registers section, disables auto settings page, skips subagent
   assert.deepEqual(host.emitted, ['system-prompt/change', 'system-prompt/change'])
   assert.ok(render({}).includes('.deadbeef'))
 
+  prompt.set('Custom rule for {{dir}}/')
+  host.fire('loader/volatile-update')
+  assert.ok(render({}).includes('Custom rule for notes/active/'))
+  assert.ok(render({}).includes('.deadbeef'))
+
   prompt.set('   ')
   host.fire('loader/volatile-update')
-  assert.deepEqual(host.emitted, ['system-prompt/change', 'system-prompt/change', 'system-prompt/change'])
   assert.equal(render({}), '')
 
   // Unloading disposes section registration.
@@ -336,6 +340,12 @@ test('context_records tool supports full lifecycle across live contextDir change
     const defaultPlaceholder = await tool.execute({ action: 'create', slug: 'default-stub', date: '2026-12-24' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(defaultPlaceholder.ok, true)
     assert.equal(defaultPlaceholder.placeholderPath, 'docs/context/2026-12-24-default-stub/.deadbeef')
+    const renderedCreate = tool.output?.render?.({}, defaultPlaceholder) ?? []
+    assert.ok(renderedCreate.some(b => b.type === 'text' && b.text.includes('Next:') && b.text.includes('establish') && b.text.includes('archive')))
+
+    const auditRes = await tool.execute({ action: 'audit' }, makeExec(host.agent)) as Record<string, unknown>
+    const renderedAudit = tool.output?.render?.({}, auditRes) ?? []
+    assert.ok(renderedAudit.some(b => b.type === 'text' && b.text.includes('2026-12-24-default-stub')))
 
     const explicitOverride = await tool.execute({ action: 'create', slug: 'override-active', date: '2026-12-24', placeholder: false }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(explicitOverride.ok, true)

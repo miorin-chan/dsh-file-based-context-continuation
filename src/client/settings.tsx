@@ -487,7 +487,13 @@ function SettingsFormBody({ form, t }: {
         icon={<IconContextInjectionOutlineMedium size={16} />}
         title={t('promptLabel')}
         description={t('promptDesc')}
-        hint={draft => (draft.trim() === '' ? t('promptDisabledHint') : undefined)}
+        hint={(draft) => {
+          if (draft.trim() === '') return t('promptDisabledHint')
+          if (promptOverridden && configuredPlaceholder && !draft.includes('{{lifecycle}}') && !draft.includes('.deadbeef')) {
+            return t('promptPlaceholderAppendedHint')
+          }
+          return undefined
+        }}
         effectiveValue={effectivePrompt}
         resetValue={defaultPrompt}
         overridden={promptOverridden}

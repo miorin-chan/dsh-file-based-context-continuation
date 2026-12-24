@@ -38,14 +38,14 @@ Open the plugin detail page in DSH to edit the four live settings (changes apply
 | --- | --- | --- |
 | Context folder | `tasks` | Workspace-relative, nested, POSIX absolute, or Windows drive path. Rejects roots, `..` traversal, quotes, and control characters. |
 | Start new records as placeholders | Off (`false`) | Opt-in `.deadbeef` workflow. When enabled, `context_records` `create` writes `.deadbeef` by default and the built-in prompt switches to placeholder/promotion guidance. |
-| Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` for the configured folder. Leave blank to pause prompt injection while keeping the reply action and command. |
+| Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. While placeholder mode is on, non-empty custom templates without `{{lifecycle}}` or `.deadbeef` append the placeholder rules automatically. Leave blank to pause prompt injection while keeping the reply action and command. |
 | New chat opening | Active UI language default | Prefilled after `@file` chips and supports `{{dir}}`. Leave blank to prefill file references only; reset to track the interface language again. |
 
 ## Limitations
 
 - Reply link matching parses only Markdown links; unlinked plain-text paths and paths in code spans are ignored.
 - `context_records` and `/context-continue` operate only on sessions running on the local execution host.
-- The Host prompt section leaves `interpolate: false` and expands only `{{dir}}`,
+- The Host prompt section leaves `interpolate: false` and expands only `{{dir}}` and `{{lifecycle}}`,
   so custom `{{...}}` braces in user text stay literal and never fail prompt assembly.
 
 ## Development

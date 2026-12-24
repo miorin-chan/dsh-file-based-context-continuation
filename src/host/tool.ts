@@ -199,7 +199,13 @@ function renderResult(_args: unknown, value: unknown): ContentBlock[] {
     case 'create': {
       const prefix = result.dryRun ? '[dry-run] ' : ''
       const marker = result.placeholderPath !== undefined ? ` (placeholder: ${result.placeholderPath})` : ''
-      return [{ type: 'text', text: `${prefix}Created ${result.readmePath}${marker}` }]
+      const lines = [`${prefix}Created ${result.readmePath}${marker}`]
+      if (result.placeholderPath !== undefined) {
+        lines.push(
+          `Next: keep .deadbeef while exploring; call context_records {"action":"establish","task":${JSON.stringify(result.name)}} once active work is confirmed, or {"action":"archive","task":${JSON.stringify(result.name)}} to route an unestablished placeholder into deadbeef/.`,
+        )
+      }
+      return [{ type: 'text', text: lines.join('\n') }]
     }
     case 'establish': {
       const prefix = result.dryRun ? '[dry-run] ' : ''
@@ -220,11 +226,24 @@ function renderResult(_args: unknown, value: unknown): ContentBlock[] {
       }
       return [{ type: 'text', text: lines.join('\n') }]
     }
-    case 'audit':
-      return [{
-        type: 'text',
-        text: `Audit (${result.contextDir}/): ${result.duplicates.length} duplicate(s), ${result.nonEmptyScratch.length} non-empty scratch dir(s), ${result.placeholders.length} placeholder warning(s).`,
-      }]
+    case 'audit': {
+      const lines = [
+        `Audit (${result.contextDir}/): ${result.duplicates.length} duplicate(s), ${result.nonEmptyScratch.length} non-empty scratch dir(s), ${result.placeholders.length} placeholder warning(s).`,
+      ]
+      for (const dup of result.duplicates) {
+        lines.push(`- duplicate: ${dup.taskDir} also exists at ${dup.archiveDir}`)
+      }
+      for (const item of result.nonEmptyScratch) {
+        lines.push(`- non-empty scratch: ${item.scratchDir} (${item.entries.length} entries: ${item.entries.slice(0, 5).join(', ')}${item.entries.length > 5 ? `, +${item.entries.length - 5} more` : ''})`)
+      }
+      for (const item of result.placeholders) {
+        const state = item.assessment.looksLikePlaceholder
+          ? `unestablished (${item.assessment.substantiveLines} line(s), ${item.assessment.substantiveChars} char(s) beyond template)`
+          : `established: ${item.assessment.reasons.join('; ')}`
+        lines.push(`- placeholder: ${item.taskDir} (${state})`)
+      }
+      return [{ type: 'text', text: lines.join('\n') }]
+    }
   }
 }
 
@@ -308,7 +327,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
         action: {
           type: 'string',
           enum: ['list', 'create', 'establish', 'archive', 'audit'],
-          description: 'Lifecycle operation to run against the configured context folder.',
+          description: 'Lifecycle action: list active records, create a dated record, establish a confirmed .deadbeef placeholder, archive a completed or unestablished record, or audit duplicates/scratch/placeholders.',
         },
         slug: {
           type: 'string',
@@ -324,7 +343,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
         },
         placeholder: {
           type: 'boolean',
-          description: 'Write an empty .deadbeef placeholder marker on create.',
+          description: 'Write an empty .deadbeef placeholder marker on create. When omitted, follows the plugin placeholderByDefault setting.',
         },
         task: {
           type: 'string',
