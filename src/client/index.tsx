@@ -40,20 +40,13 @@ import {
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
 import { createContinueFromContextFilesAction, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
-import { registerContextContinueCommand } from './commands.js'
+import { registerContextContinueCommand, type ConfigMirrorSnapshot } from './commands.js'
 import { ContextContinueIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
 import { ContextContinuationSettings } from './settings.js'
 
 const ASSISTANT_ACTIONS_SLOT = 'conversation.chat.assistant-actions'
 const CONFIG_SLOT = 'plugins.bundle.config'
-
-/** Live client mirror of the Host configuration. */
-interface ConfigMirrorSnapshot {
-  readonly contextDir: string
-  readonly openingTemplate: string
-  readonly hasOpeningOverride: boolean
-}
 
 const DEFAULT_MIRROR: ConfigMirrorSnapshot = {
   contextDir: DEFAULT_CONFIG.contextDir,
@@ -354,26 +347,19 @@ export function apply(ctx: Context): void {
     }, ContextContinuationSettings)), `${ENTRY_ID}: settings`)
   })
 
-  ctx.effect(() => {
-    const lifetime = new AbortController()
-    const continueFromContext = createContinueFromContextFilesAction(ctx, lifetime.signal)
-    const disposeAction = ctx.slots.inject(ASSISTANT_ACTIONS_SLOT, () => ctx.slots.register({
-      name: ASSISTANT_ACTIONS_SLOT,
-      id: ENTRY_ID,
-      order: 32,
-      locale: namespace,
-      inject: () => ({ configStore, continueFromContext }),
-    }, ContextContinueAction))
-    return () => {
-      lifetime.abort()
-      disposeAction()
-    }
-  }, `${ENTRY_ID}: assistant action`)
+  const actionLifetime = new AbortController()
+  ctx.effect(() => () => { actionLifetime.abort() }, `${ENTRY_ID}: action lifetime`)
+  const continueFromContext = createContinueFromContextFilesAction(ctx, actionLifetime.signal)
+
+  ctx.effect(() => ctx.slots.inject(ASSISTANT_ACTIONS_SLOT, () => ctx.slots.register({
+    name: ASSISTANT_ACTIONS_SLOT,
+    id: ENTRY_ID,
+    order: 32,
+    locale: namespace,
+    inject: () => ({ configStore, continueFromContext }),
+  }, ContextContinueAction)), `${ENTRY_ID}: assistant action`)
 
   ctx.inject(['commandUi', 'inputTriggers'], (scope) => {
-    const lifetime = new AbortController()
-    scope.effect(() => () => { lifetime.abort() }, `${ENTRY_ID}: command lifetime`)
-    const continueFromContext = createContinueFromContextFilesAction(ctx, lifetime.signal)
     registerContextContinueCommand({
       locale: ctx.locale,
       sessions: ctx.sessions,

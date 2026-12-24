@@ -26,7 +26,8 @@ interface RecordRow {
   readonly hasPlaceholder: boolean
 }
 
-export interface CommandConfigSnapshot {
+/** Live client mirror of the Host configuration. */
+export interface ConfigMirrorSnapshot {
   readonly contextDir: string
   readonly openingTemplate: string
   readonly hasOpeningOverride: boolean
@@ -38,7 +39,7 @@ export interface ContextContinueCommandDeps {
   readonly commandUi: Pick<CommandUiContract, 'register' | 'dismiss'>
   readonly inputTriggers: Pick<InputTriggerServiceContract, 'registerSource'>
   readonly effect: Context['effect']
-  readonly getConfig: () => CommandConfigSnapshot
+  readonly getConfig: () => ConfigMirrorSnapshot
   readonly continueFromContext: ReturnType<typeof createContinueFromContextFilesAction>
   readonly fetchImpl?: typeof fetch
 }

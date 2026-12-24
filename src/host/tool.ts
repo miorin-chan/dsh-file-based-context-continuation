@@ -4,8 +4,6 @@
  * calling session's local working directory.
  */
 
-import { existsSync, realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
@@ -17,6 +15,7 @@ import {
   auditTaskRecords,
   createTaskRecord,
   establishTaskRecord,
+  isPathWithinRoots,
   listTaskRecords,
   resolveContextPaths,
   type ArchiveTaskResult,
@@ -26,13 +25,6 @@ import {
   type TaskRecordSummary,
 } from '@miorin/file-based-context-continuation/node'
 import { TOOL_NAME } from '../lib/dsh.js'
-
-/** Narrow structural session shape checked for subagent exclusion. */
-export interface SessionHeaderLike {
-  readonly id?: string
-  readonly cwd?: string
-  readonly origin?: string
-}
 
 /** Return true when `session` belongs to a delegated subagent. */
 export function isSubagentSession(session: unknown): boolean {
@@ -59,21 +51,20 @@ export interface ContextRecordsToolDeps {
   readonly getApproval: () => Pick<ApprovalService, 'request'> | undefined
 }
 
-type ToolAction = 'list' | 'create' | 'establish' | 'archive' | 'audit'
-
-interface ToolFailure {
+type ToolFailure = {
   readonly ok: false
   readonly reason: string
   readonly message: string
 }
 
-type ToolValue =
+type ToolSuccess =
   | { readonly ok: true; readonly action: 'list'; readonly contextDir: string; readonly records: readonly TaskRecordSummary[] }
   | ({ readonly ok: true; readonly action: 'create'; readonly contextDir: string } & CreateTaskResult)
   | ({ readonly ok: true; readonly action: 'establish'; readonly contextDir: string } & EstablishTaskResult)
   | ({ readonly ok: true; readonly action: 'archive'; readonly contextDir: string } & ArchiveTaskResult)
   | ({ readonly ok: true; readonly action: 'audit'; readonly contextDir: string } & AuditReport)
-  | ToolFailure
+
+type ToolValue = ToolSuccess | ToolFailure
 
 type ParsedArgs =
   | { readonly ok: true; readonly action: 'list' | 'audit' }
@@ -101,7 +92,7 @@ function failure(reason: string, message: string): ToolFailure {
   return { ok: false, reason, message }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
@@ -181,25 +172,6 @@ function parseArgs(raw: unknown): ParsedArgs {
   }
 }
 
-function canonicalizeNearest(absPath: string): string {
-  let cursor = resolve(absPath)
-  const tail: string[] = []
-  while (!existsSync(cursor)) {
-    const parent = dirname(cursor)
-    if (parent === cursor) return resolve(absPath)
-    tail.push(basename(cursor))
-    cursor = parent
-  }
-  const realBase = realpathSync(cursor)
-  return tail.length === 0 ? realBase : join(realBase, ...tail.reverse())
-}
-
-function isInsideOrEqual(root: string, target: string): boolean {
-  if (root === target) return true
-  const rel = relative(root, target)
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
-}
-
 function renderResult(_args: unknown, value: unknown): ContentBlock[] {
   if (!isRecord(value) || value.ok !== true) {
     const msg = isRecord(value) && typeof value.message === 'string'
@@ -207,14 +179,13 @@ function renderResult(_args: unknown, value: unknown): ContentBlock[] {
       : 'Context records call failed.'
     return [{ type: 'text', text: msg }]
   }
-  const action = value.action as ToolAction
-  switch (action) {
+  const result = value as ToolSuccess
+  switch (result.action) {
     case 'list': {
-      const records = Array.isArray(value.records) ? value.records as TaskRecordSummary[] : []
-      if (records.length === 0) {
-        return [{ type: 'text', text: `No active context records under ${String(value.contextDir)}/.` }]
+      if (result.records.length === 0) {
+        return [{ type: 'text', text: `No active context records under ${result.contextDir}/.` }]
       }
-      const lines = records.map((record) => {
+      const lines = result.records.map((record) => {
         const flags = [
           record.status,
           record.hasPlaceholder ? 'placeholder' : '',
@@ -222,41 +193,37 @@ function renderResult(_args: unknown, value: unknown): ContentBlock[] {
         ].filter(Boolean).join(', ')
         return `- ${record.name}${flags ? ` [${flags}]` : ''} — ${record.title} (${record.files.length} file(s))`
       })
-      return [{ type: 'text', text: `Active records under ${String(value.contextDir)}/:\n${lines.join('\n')}` }]
+      return [{ type: 'text', text: `Active records under ${result.contextDir}/:\n${lines.join('\n')}` }]
     }
     case 'create': {
-      const prefix = value.dryRun ? '[dry-run] ' : ''
-      const marker = typeof value.placeholderPath === 'string' ? ` (placeholder: ${value.placeholderPath})` : ''
-      return [{ type: 'text', text: `${prefix}Created ${String(value.readmePath)}${marker}` }]
+      const prefix = result.dryRun ? '[dry-run] ' : ''
+      const marker = result.placeholderPath !== undefined ? ` (placeholder: ${result.placeholderPath})` : ''
+      return [{ type: 'text', text: `${prefix}Created ${result.readmePath}${marker}` }]
     }
     case 'establish': {
-      const prefix = value.dryRun ? '[dry-run] ' : ''
+      const prefix = result.dryRun ? '[dry-run] ' : ''
       const notes = [
-        value.hadPlaceholder ? 'removed .deadbeef' : 'no .deadbeef marker',
-        value.updatedStatus ? 'status promoted' : 'status unchanged',
+        result.hadPlaceholder ? 'removed .deadbeef' : 'no .deadbeef marker',
+        result.updatedStatus ? 'status promoted' : 'status unchanged',
       ].join(', ')
-      return [{ type: 'text', text: `${prefix}Established ${String(value.taskDir)} (${notes})` }]
+      return [{ type: 'text', text: `${prefix}Established ${result.taskDir} (${notes})` }]
     }
     case 'archive': {
-      const prefix = value.dryRun ? '[dry-run] ' : ''
-      const lines = [`${prefix}Archived ${String(value.source)} -> ${String(value.destination)} (${String(value.bucket)})`]
-      const dropped = Array.isArray(value.droppedScratchEntries) ? value.droppedScratchEntries : []
-      if (dropped.length > 0) lines.push(`Dropped ${dropped.length} scratch entry(ies).`)
-      const refs = Array.isArray(value.externalReferences) ? value.externalReferences as { file: string; line: number }[] : []
-      for (const ref of refs) {
-        lines.push(`External reference: ${ref.file}:${ref.line} (update to ${String(value.destination)})`)
+      const prefix = result.dryRun ? '[dry-run] ' : ''
+      const lines = [`${prefix}Archived ${result.source} -> ${result.destination} (${result.bucket})`]
+      if (result.droppedScratchEntries.length > 0) {
+        lines.push(`Dropped ${result.droppedScratchEntries.length} scratch entry(ies).`)
+      }
+      for (const ref of result.externalReferences) {
+        lines.push(`External reference: ${ref.file}:${ref.line} (update to ${result.destination})`)
       }
       return [{ type: 'text', text: lines.join('\n') }]
     }
-    case 'audit': {
-      const duplicates = Array.isArray(value.duplicates) ? value.duplicates : []
-      const scratch = Array.isArray(value.nonEmptyScratch) ? value.nonEmptyScratch : []
-      const placeholders = Array.isArray(value.placeholders) ? value.placeholders : []
+    case 'audit':
       return [{
         type: 'text',
-        text: `Audit (${String(value.contextDir)}/): ${duplicates.length} duplicate(s), ${scratch.length} non-empty scratch dir(s), ${placeholders.length} placeholder warning(s).`,
+        text: `Audit (${result.contextDir}/): ${result.duplicates.length} duplicate(s), ${result.nonEmptyScratch.length} non-empty scratch dir(s), ${result.placeholders.length} placeholder warning(s).`,
       }]
-    }
   }
 }
 
@@ -297,12 +264,8 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       : [paths.contextDirAbs]
 
     if (policy.mode === 'workspace-write') {
-      const writableRoots = [policy.workspaceRoot, ...(policy.additionalWritableRoots ?? [])].map(canonicalizeNearest)
-      const allInside = touched.every((dir) => {
-        const canon = canonicalizeNearest(dir)
-        return writableRoots.some(root => isInsideOrEqual(root, canon))
-      })
-      if (allInside) return undefined
+      const writableRoots = [policy.workspaceRoot, ...(policy.additionalWritableRoots ?? [])]
+      if (touched.every(dir => isPathWithinRoots(dir, writableRoots))) return undefined
     }
 
     const approval = deps.getApproval()

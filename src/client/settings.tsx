@@ -121,13 +121,6 @@ const EXTRA_STYLES = `
     padding-inline-start: 0;
   }
 }
-[data-dsh-aggregate-member] [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-block {
-  padding: 6px 0;
-}
-[data-dsh-aggregate-member] [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea-wrap,
-[data-dsh-aggregate-member] [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-feedback {
-  padding-inline-start: 0;
-}
 `
 
 function dirErrorKey(reason: ContextDirError): LabelKey {
