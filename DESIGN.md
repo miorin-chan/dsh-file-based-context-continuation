@@ -34,10 +34,13 @@
   `dryRun`）按 `sandboxPolicy` 校验所有受影响目录（含外部绝对 `contextDir` 及对应归档目录），
   在 `read-only` 或越界 `workspace-write` 时通过 `approval` 请求单次授权；接续动作默认仅新建并打开草稿、
   不自动发送，按住 `⌥`/`Alt` 点击回复按钮可同时归档当前会话。
-- **类型化配置与暂停**：详情页设置面板支持修改上下文目录（支持相对、嵌套或外部绝对路径）、
-  新建记录默认设为占位（默认关）、系统提示词与新对话开头；
-  提示词与新对话开头以可辨识联合 `{ mode: 'builtin' | 'disabled' | 'custom', template? }` 持久化，
-所有宿主提示词、工具与命令均随 live volatile `Config` 即时生效。
+- **类型化配置、工作区覆盖与暂停**：详情页设置面板仅编辑全局默认（上下文目录、新建记录默认设为占位、
+  系统提示词与新对话开头，其中提示词与新对话开头以 `{ mode: 'builtin' | 'disabled' | 'custom', template? }`
+持久化），所有全局字段随 live volatile `Config` 即时生效。
+侧栏工作区右键菜单「上下文接续」直接读写该工作区的 `.dsh/context-continuation.json`（只传 `workspaceId`，
+由宿主通过 `workspaceRegistry` 解析目录并触发 `system-prompt/change`），
+支持切换「新建记录默认设为占位」「要求存在记录模板」及「使用全局默认」（清空时删除文件）；
+规则边界与优先级见[共享包 `DESIGN.md`](../../packages/file-based-context-continuation/DESIGN.md#核心不变量)。
 
 ## 边界
 

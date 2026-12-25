@@ -1,0 +1,259 @@
+/**
+ * Workspace-level `.dsh/context-continuation.json` client cache and sidebar
+ * Workspace right-click submenu (`workspace.context-continuation`).
+ *
+ * Uses the owner-authenticated `RECORDS_API_PATH` with `workspaceId` only (the
+ * Host resolves directories through `workspaceRegistry`), keeps reply-button
+ * rendering zero-RPC by updating the shared client cache, and mirrors
+ * `dsh-workspace-default-preset`'s fail-safe menu presentation.
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import type { ContextMenuTargetMap, ContextMenus, MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import {
+  isEmptyWorkspaceContextConfig,
+  parseWorkspaceContextConfig,
+  type WorkspaceContextConfig,
+  type WorkspaceContextPatch,
+} from '@miorin/file-based-context-continuation/core'
+import { ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
+import type { ConfigMirrorSnapshot } from './commands.js'
+import { postContextRecordsRoute } from './continue.js'
+import { ContextContinueIcon } from './icon.js'
+import { namespace } from './locales.js'
+
+const MENU_ORDER = 260
+const ICON_KEY = `${ENTRY_ID}.menu`
+
+/** Client-side cache of `.dsh/context-continuation.json` keyed by `workspaceId`. */
+export interface WorkspaceConfigClient {
+  readonly subscribe: (listener: () => void) => () => void
+  readonly get: (workspaceId: string | undefined) => WorkspaceContextConfig | undefined
+  readonly load: (
+    workspaceId: string,
+    options?: { readonly fresh?: boolean; readonly signal?: AbortSignal },
+  ) => Promise<WorkspaceContextConfig>
+  readonly update: (
+    workspaceId: string,
+    body: { readonly reset: true } | { readonly patch: WorkspaceContextPatch },
+    signal?: AbortSignal,
+  ) => Promise<WorkspaceContextConfig>
+  readonly prime: (workspaceIds: readonly string[]) => void
+}
+
+function sameWorkspaceConfig(a: WorkspaceContextConfig | undefined, b: WorkspaceContextConfig): boolean {
+  if (a === undefined) return false
+  if (
+    a.contextDir !== b.contextDir
+    || a.placeholderByDefault !== b.placeholderByDefault
+    || a.requireTemplate !== b.requireTemplate
+  ) return false
+  const ao = a.opening
+  const bo = b.opening
+  if (ao === bo) return true
+  if (ao === undefined || bo === undefined || ao.mode !== bo.mode) return false
+  return ao.mode !== 'custom' || (bo.mode === 'custom' && ao.template === bo.template)
+}
+
+/** Create the per-workspace config cache backed by `RECORDS_API_PATH`. */
+export function createWorkspaceConfigClient(params: {
+  readonly signal: AbortSignal
+  readonly fetchImpl?: typeof fetch
+  readonly loadFailedText: () => string
+}): WorkspaceConfigClient {
+  const doFetch = params.fetchImpl ?? fetch
+  const cache = new Map<string, WorkspaceContextConfig>()
+  const inflight = new Map<string, Promise<WorkspaceContextConfig>>()
+  const listeners = new Set<() => void>()
+
+  const emit = (): void => {
+    for (const listener of listeners) listener()
+  }
+
+  const storeConfig = (workspaceId: string, raw: unknown): WorkspaceContextConfig => {
+    const parsed = parseWorkspaceContextConfig(raw)
+    const prev = cache.get(workspaceId)
+    if (!sameWorkspaceConfig(prev, parsed)) {
+      cache.set(workspaceId, parsed)
+      emit()
+    }
+    return parsed
+  }
+
+  const load = async (
+    workspaceId: string,
+    options?: { readonly fresh?: boolean; readonly signal?: AbortSignal },
+  ): Promise<WorkspaceContextConfig> => {
+    if (!options?.fresh) {
+      const cached = cache.get(workspaceId)
+      if (cached !== undefined) return cached
+      const pending = inflight.get(workspaceId)
+      if (pending !== undefined) return pending
+    }
+    const abort = options?.signal ? AbortSignal.any([options.signal, params.signal]) : params.signal
+    const promise = (async () => {
+      const data = await postContextRecordsRoute(
+        doFetch,
+        { action: 'workspace-config-get', workspaceId },
+        abort,
+        params.loadFailedText(),
+      )
+      if (data.ok !== true) throw new Error(params.loadFailedText())
+      return storeConfig(workspaceId, data.workspaceConfig)
+    })()
+    if (!options?.fresh) {
+      inflight.set(workspaceId, promise)
+      promise.finally(() => {
+        if (inflight.get(workspaceId) === promise) inflight.delete(workspaceId)
+      }).catch(() => undefined)
+    }
+    return promise
+  }
+
+  const update = async (
+    workspaceId: string,
+    body: { readonly reset: true } | { readonly patch: WorkspaceContextPatch },
+    signal?: AbortSignal,
+  ): Promise<WorkspaceContextConfig> => {
+    const abort = signal ? AbortSignal.any([signal, params.signal]) : params.signal
+    const data = await postContextRecordsRoute(
+      doFetch,
+      { action: 'workspace-config-set', workspaceId, ...body },
+      abort,
+      params.loadFailedText(),
+    )
+    if (data.ok !== true) {
+      const message = typeof data.message === 'string' ? data.message : params.loadFailedText()
+      throw new Error(message)
+    }
+    return storeConfig(workspaceId, data.workspaceConfig)
+  }
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    get: workspaceId => (workspaceId !== undefined ? cache.get(workspaceId) : undefined),
+    load,
+    update,
+    prime(workspaceIds) {
+      if (params.signal.aborted) return
+      for (const workspaceId of workspaceIds) {
+        if (cache.has(workspaceId) || inflight.has(workspaceId)) continue
+        load(workspaceId).catch(() => undefined)
+      }
+    },
+  }
+}
+
+export interface WorkspaceMenuDeps {
+  readonly locale: Pick<LocaleRuntime, 'bind'>
+  readonly slots: Context['slots']
+  readonly contextMenus: Pick<ContextMenus, 'register' | 'notify'>
+  readonly effect: Context['effect']
+  readonly client: WorkspaceConfigClient
+  readonly getGlobalConfig: () => ConfigMirrorSnapshot
+  readonly listWorkspaceIds: () => readonly WorkspaceId[]
+  readonly subscribeWorkspaces?: (listener: () => void) => () => void
+}
+
+/** Register the sidebar Workspace right-click submenu and prime known workspaces once. */
+export function registerWorkspaceContextMenu(deps: WorkspaceMenuDeps): void {
+  const t = deps.locale.bind(namespace)
+
+  deps.effect(() => deps.slots.inject('contextMenu.icon', () => deps.slots.register({
+    name: 'contextMenu.icon',
+    key: ICON_KEY,
+  }, () => ContextContinueIcon({ size: 16 }))), `${ENTRY_ID}: menu icon`)
+
+  const primeCurrent = (): void => {
+    deps.client.prime(deps.listWorkspaceIds())
+  }
+  primeCurrent()
+  if (deps.subscribeWorkspaces !== undefined) {
+    deps.effect(() => deps.subscribeWorkspaces!(primeCurrent), `${ENTRY_ID}: workspace prime`)
+  }
+
+  const saveReset = async (target: ContextMenuTargetMap['workspace']): Promise<void> => {
+    await deps.client.update(target.workspaceId, { reset: true })
+    deps.contextMenus.notify(t('workspaceMenuCleared'), true)
+  }
+
+  const savePatch = async (
+    target: ContextMenuTargetMap['workspace'],
+    patch: WorkspaceContextPatch,
+  ): Promise<void> => {
+    await deps.client.update(target.workspaceId, { patch })
+    deps.contextMenus.notify(t('workspaceMenuSaved'), true)
+  }
+
+  deps.effect(() => deps.contextMenus.register({
+    id: 'workspace.context-continuation',
+    target: 'workspace',
+    order: MENU_ORDER,
+    resolve: async (target, signal): Promise<readonly MenuAction[]> => {
+      let wsCfg: WorkspaceContextConfig
+      try {
+        wsCfg = await deps.client.load(target.workspaceId, { fresh: true, signal })
+      } catch {
+        if (signal.aborted) return []
+        return [{
+          id: 'unavailable',
+          label: t('workspaceMenuUnavailable'),
+          icon: { key: ICON_KEY },
+          disabled: true,
+        }]
+      }
+      if (signal.aborted) return []
+
+      const globalSnap = deps.getGlobalConfig()
+      const hasOverrides = !isEmptyWorkspaceContextConfig(wsCfg)
+      const effectivePlaceholder = wsCfg.placeholderByDefault ?? globalSnap.placeholderByDefault
+      const effectiveRequireTemplate = wsCfg.requireTemplate ?? false
+      const stateLabel = hasOverrides ? t('workspaceMenuStateCustom') : t('workspaceMenuStateGlobal')
+
+      const children: MenuAction[] = [
+        {
+          id: 'global',
+          label: t('workspaceMenuUseGlobal'),
+          icon: { key: ICON_KEY },
+          ...(hasOverrides ? {} : { disabled: true }),
+          failureLabel: t('workspaceMenuFailed'),
+          run: () => saveReset(target),
+        },
+        ...(wsCfg.contextDir !== undefined
+          ? [{
+            id: 'dir',
+            label: t('workspaceMenuDirRow', { dir: wsCfg.contextDir }),
+            disabled: true,
+            separatorBefore: true,
+          } satisfies MenuAction]
+          : []),
+        {
+          id: 'toggle-placeholder',
+          label: t('placeholderLabel') + (effectivePlaceholder ? ' ✓' : ''),
+          ...(wsCfg.contextDir === undefined ? { separatorBefore: true } : {}),
+          failureLabel: t('workspaceMenuFailed'),
+          run: () => savePatch(target, { placeholderByDefault: !effectivePlaceholder }),
+        },
+        {
+          id: 'toggle-require-template',
+          label: t('workspaceMenuRequireTemplate') + (effectiveRequireTemplate ? ' ✓' : ''),
+          failureLabel: t('workspaceMenuFailed'),
+          run: () => savePatch(target, { requireTemplate: !effectiveRequireTemplate }),
+        },
+      ]
+
+      return [{
+        id: 'context-continuation',
+        label: t('workspaceMenuTitle', { state: stateLabel }),
+        icon: { key: ICON_KEY },
+        children,
+      }]
+    },
+  }), `${ENTRY_ID}: workspace menu`)
+}

@@ -84,32 +84,51 @@ export function apply(ctx: Context, config?: HostConfig): void {
   const currentPlaceholderByDefault = (): boolean =>
     Boolean(readVolatile(config?.placeholderByDefault, DEFAULT_CONFIG.placeholderByDefault))
 
-  const hostService = createContextContinuationService(() => ({
+  const currentGlobalConfig = () => ({
     contextDir: currentContextDir(),
     placeholderByDefault: currentPlaceholderByDefault(),
     prompt: readVolatile(config?.prompt, DEFAULT_CONFIG.prompt),
     opening: readVolatile(config?.opening, DEFAULT_CONFIG.opening),
-    surface: 'tool',
-  }))
+  })
 
-  const currentPromptText = (): string => hostService.getPrompt().prompt
+  const promptFingerprint = (): string => {
+    const g = currentGlobalConfig()
+    return JSON.stringify([g.contextDir, g.placeholderByDefault, g.prompt])
+  }
 
   const baseOrder = ctx.systemPrompt.getSectionOrder?.('DELIVERABLE_FILE_REFERENCES' as PromptSectionOrderName)
   const order = (typeof baseOrder === 'number' ? baseOrder : 9000) + 50
-  let lastRendered = currentPromptText()
+  let lastFingerprint = promptFingerprint()
 
   ctx.effect(() => ctx.systemPrompt.section({
     name: PROMPT_SECTION_NAME,
     order,
     interpolate: false,
     retirement: PROMPT_RETIREMENT,
-    text: (context: AssembleContext) => (isSubagentSession(context?.session) ? '' : currentPromptText()),
+    text: (context: AssembleContext) => {
+      const session = context?.session
+      if (isSubagentSession(session)) return ''
+      const wd = ctx.get('workingDirectory')
+      if (session !== undefined && wd?.host(session) !== undefined) return ''
+      const rootDir = session !== undefined ? (wd?.get(session) ?? session.header?.cwd) : undefined
+      const hasRoot = typeof rootDir === 'string' && rootDir.trim() !== ''
+      const g = currentGlobalConfig()
+      return createContextContinuationService({
+        ...(hasRoot ? { rootDir } : {}),
+        ignoreWorkspaceConfig: !hasRoot,
+        contextDir: g.contextDir,
+        placeholderByDefault: g.placeholderByDefault,
+        prompt: g.prompt,
+        opening: g.opening,
+        surface: 'tool',
+      }).getPrompt().prompt
+    },
   }), `${ENTRY_ID}: system-prompt`)
 
   ctx.effect(() => ctx.on('loader/volatile-update' as never, () => {
-    const nextRendered = currentPromptText()
-    if (nextRendered === lastRendered) return
-    lastRendered = nextRendered
+    const nextFingerprint = promptFingerprint()
+    if (nextFingerprint === lastFingerprint) return
+    lastFingerprint = nextFingerprint
     ctx.emit('system-prompt/change')
   }), `${ENTRY_ID}: volatile-update`)
 
@@ -136,6 +155,9 @@ export function apply(ctx: Context, config?: HostConfig): void {
   })
 
   ctx.inject(['connection'], (scope) => {
-    registerContextRecordsRoute(scope, currentContextDir)
+    registerContextRecordsRoute(scope, {
+      getGlobalConfig: currentGlobalConfig,
+      onWorkspaceConfigChanged: () => { ctx.emit('system-prompt/change') },
+    })
   })
 }

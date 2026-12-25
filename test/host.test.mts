@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -33,6 +33,7 @@ function createMockHost(opts: {
   readonly approvalOutcome?: 'allowed-once' | 'rejected'
   readonly sessionOrigin?: 'user' | 'subagent'
   readonly noApproval?: boolean
+  readonly workspaces?: Readonly<Record<string, string>>
 } = {}) {
   const sections: PromptSection[] = []
   const listeners = new Map<string, (() => void)[]>()
@@ -46,6 +47,7 @@ function createMockHost(opts: {
 
   const session = { id: 'session-1', header: { id: 'session-1', cwd: opts.sessionCwd, origin: opts.sessionOrigin ?? 'user' } }
   const agent = { session }
+  const wsMap = opts.workspaces ?? {}
   const services: Record<string, unknown> = {
     workingDirectory: {
       get: () => undefined,
@@ -53,6 +55,12 @@ function createMockHost(opts: {
       host: () => opts.remoteHost,
     },
     sessionController: { resolveAgent: async (id: string) => (id === 'session-1' ? { agent } : { error: 'missing' }) },
+    ...(opts.workspaces !== undefined ? {
+      workspaceRegistry: {
+        get: (id: string) => (Object.hasOwn(wsMap, id) ? { id, defaultEnvironmentId: `env:${id}` } : undefined),
+        environments: { mainDirectory: (envId: string) => wsMap[envId.slice('env:'.length)]! },
+      },
+    } : {}),
     ...(opts.sandboxMode === undefined ? {} : { sandboxPolicy: { resolve: () => ({ mode: opts.sandboxMode, workspaceRoot: opts.sessionCwd ?? '/' }) } }),
     ...(opts.noApproval ? {} : {
       approval: {
@@ -269,5 +277,86 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     assert.equal((await post(subHost.routes[0]!, { action: 'list', sessionId: 'session-1' })).status, 403)
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, handoff opening, and route writes', async () => {
+  const wsConfigured = mkdtempSync(join(tmpdir(), 'fbcc-host-wscfg-a-'))
+  const wsPlain = mkdtempSync(join(tmpdir(), 'fbcc-host-wscfg-b-'))
+  try {
+    mkdirSync(join(wsConfigured, '.dsh'), { recursive: true })
+    writeFileSync(join(wsConfigured, '.dsh', 'context-continuation.json'), JSON.stringify({
+      contextDir: 'ws-records',
+      placeholderByDefault: true,
+      requireTemplate: true,
+      opening: { mode: 'custom', template: 'Pick up {{dir}}/' },
+    }), 'utf8')
+    mkdirSync(join(wsConfigured, 'ws-records', '2026-12-25-demo'), { recursive: true })
+    writeFileSync(join(wsConfigured, 'ws-records', '2026-12-25-demo', 'README.md'), '# Demo\n', 'utf8')
+
+    const host = createMockHost({
+      sessionCwd: wsConfigured,
+      sandboxMode: 'workspace-write',
+      workspaces: { 'ws-a': wsConfigured, 'ws-b': wsPlain },
+    })
+    apply(host.ctx, { contextDir: 'tasks', placeholderByDefault: false })
+
+    // Per-session prompt rendering isolates configured vs plain workspaces and skips remote hosts.
+    const render = host.sections[0]!.text as (context: AssembleContext) => string
+    const promptA = render({ session: { header: { origin: 'user', cwd: wsConfigured } } } as AssembleContext)
+    assert.ok(promptA.includes('ws-records/') && promptA.includes('.deadbeef'))
+    // Mock workingDirectory.host returns undefined; verify plain workspace gets global defaults.
+    const promptB = render({ session: { header: { origin: 'user', cwd: wsPlain } } } as AssembleContext)
+    assert.ok(promptB.includes('tasks/') && !promptB.includes('.deadbeef'))
+
+    const remoteHost = createMockHost({ sessionCwd: wsConfigured, remoteHost: { id: 'ssh-1', cwd: '/remote' } })
+    apply(remoteHost.ctx, { contextDir: 'tasks' })
+    const remoteRender = remoteHost.sections[0]!.text as (context: AssembleContext) => string
+    assert.equal(remoteRender({ session: { header: { origin: 'user', cwd: wsConfigured } } } as AssembleContext), '')
+
+    // Tool enforces workspace requireTemplate and placeholderByDefault.
+    const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
+    const blocked = await tool.execute({ action: 'create', slug: 'no-tpl', date: '2026-12-25' }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(blocked.reason, 'missing-template')
+    mkdirSync(join(wsConfigured, 'ws-records', '_template'), { recursive: true })
+    writeFileSync(join(wsConfigured, 'ws-records', '_template', 'README.md'), '# {{title}}\n- Status: {{status}}\n', 'utf8')
+    const created = await tool.execute({ action: 'create', slug: 'stub', date: '2026-12-25' }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(created.placeholderPath, 'ws-records/2026-12-25-stub/.deadbeef')
+
+    // Route handoff includes workspaceOpening; workspace-config-get/set validates strictly and emits system-prompt/change.
+    const route = host.routes.find(item => item.path === RECORDS_API_PATH)!
+    const post = async (body: unknown) => {
+      const res = await route.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }))
+      return { status: res.status, json: await res.json() as Record<string, unknown> }
+    }
+    const handoff = await post({ action: 'handoff', sessionId: 'session-1', task: 'demo' })
+    assert.equal(handoff.status, 200)
+    assert.deepEqual(handoff.json.workspaceOpening, { mode: 'custom', template: 'Pick up {{dir}}/' })
+
+    const getA = await post({ action: 'workspace-config-get', workspaceId: 'ws-a' })
+    assert.equal(getA.status, 200)
+    assert.equal((getA.json.effective as { contextDir: string }).contextDir, 'ws-records')
+    assert.equal((await post({ action: 'workspace-config-get', workspaceId: 'missing' })).status, 404)
+    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { prompt: { mode: 'disabled' } } })).status, 400)
+    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { contextDir: '/abs' } })).status, 400)
+
+    const emittedBefore = host.emitted.length
+    const setB = await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { placeholderByDefault: true, requireTemplate: true } })
+    assert.equal(setB.status, 200)
+    assert.equal(host.emitted.length, emittedBefore + 1)
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(wsPlain, '.dsh', 'context-continuation.json'), 'utf8')),
+      { placeholderByDefault: true, requireTemplate: true },
+    )
+
+    const resetB = await post({ action: 'workspace-config-set', workspaceId: 'ws-b', reset: true })
+    assert.equal(resetB.status, 200)
+    assert.equal(existsSync(join(wsPlain, '.dsh', 'context-continuation.json')), false)
+    assert.equal(host.emitted.length, emittedBefore + 2)
+  } finally {
+    rmSync(wsConfigured, { recursive: true, force: true })
+    rmSync(wsPlain, { recursive: true, force: true })
   }
 })

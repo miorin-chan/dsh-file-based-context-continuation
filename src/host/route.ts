@@ -10,12 +10,21 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { isPlainObject } from '@miorin/file-based-context-continuation/core'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import {
+  applyWorkspaceContextPatch,
+  isPlainObject,
+  parseWorkspaceContextPatch,
+  type TemplateConfig,
+} from '@miorin/file-based-context-continuation/core'
 import {
   createContextContinuationService,
   httpStatusForContextErrorCode,
   parseHandoffArgs,
+  readWorkspaceContextConfig,
+  resolveEffectiveContextConfig,
   toContextContinuationError,
+  writeWorkspaceContextConfig,
   type ParsedHandoffArgs,
 } from '@miorin/file-based-context-continuation/node'
 import { ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
@@ -27,10 +36,61 @@ function json(payload: unknown, status = 200): Response {
   return Response.json(payload, { status, headers: NO_STORE_HEADERS })
 }
 
+export interface ContextRecordsRouteGlobalConfig {
+  readonly contextDir: string
+  readonly placeholderByDefault: boolean
+  readonly prompt: TemplateConfig
+  readonly opening: TemplateConfig
+}
+
+export interface ContextRecordsRouteOptions {
+  readonly getGlobalConfig: () => ContextRecordsRouteGlobalConfig
+  readonly onWorkspaceConfigChanged?: () => void
+}
+
+function resolveWorkspaceRoot(scope: Context, workspaceId: unknown): { readonly ok: true; readonly rootDir: string } | { readonly ok: false; readonly response: Response } {
+  if (typeof workspaceId !== 'string' || workspaceId.trim() === '' || workspaceId.includes('\0')) {
+    return { ok: false, response: json({ ok: false, reason: 'invalid', message: 'Missing or invalid workspaceId.' }, 400) }
+  }
+  const registry = scope.get('workspaceRegistry')
+  if (registry === undefined) {
+    return { ok: false, response: json({ ok: false, reason: 'unavailable', message: 'Workspace registry is unavailable.' }, 409) }
+  }
+  const workspace = registry.get(workspaceId as WorkspaceId)
+  if (workspace === undefined) {
+    return { ok: false, response: json({ ok: false, reason: 'not-found', message: `Workspace "${workspaceId}" was not found.` }, 404) }
+  }
+  try {
+    return { ok: true, rootDir: registry.environments.mainDirectory(workspace.defaultEnvironmentId) }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { ok: false, response: json({ ok: false, reason: 'unavailable', message }, 409) }
+  }
+}
+
+function workspaceConfigResponse(
+  action: 'workspace-config-get' | 'workspace-config-set',
+  rootDir: string,
+  globalConfig: ContextRecordsRouteGlobalConfig,
+): Response {
+  const effective = resolveEffectiveContextConfig({ rootDir, global: globalConfig })
+  return json({
+    ok: true,
+    action,
+    workspaceConfig: effective.workspaceConfig,
+    effective: {
+      contextDir: effective.contextDir,
+      placeholderByDefault: effective.placeholderByDefault,
+      requireTemplate: effective.requireTemplate,
+      opening: effective.opening,
+    },
+  })
+}
+
 /** Register the owner-authenticated `RECORDS_API_PATH` fetch route on a `connection` scope. */
 export function registerContextRecordsRoute(
   scope: Context,
-  getContextDir: () => string,
+  options: ContextRecordsRouteOptions,
 ): void {
   scope.effect(() => scope.connection.fetch.register({
     path: RECORDS_API_PATH,
@@ -51,12 +111,42 @@ export function registerContextRecordsRoute(
         return json({ ok: false, reason: 'invalid', message: 'Request body must be a JSON object.' }, 400)
       }
 
-      const { action, sessionId } = body
+      const { action } = body
+      if (action === 'workspace-config-get' || action === 'workspace-config-set') {
+        const ws = resolveWorkspaceRoot(scope, body.workspaceId)
+        if (!ws.ok) return ws.response
+        const globalConfig = options.getGlobalConfig()
+        if (action === 'workspace-config-get') {
+          return workspaceConfigResponse(action, ws.rootDir, globalConfig)
+        }
+        try {
+          if (body.reset === true) {
+            writeWorkspaceContextConfig(ws.rootDir, {})
+          } else {
+            const parsedPatch = parseWorkspaceContextPatch(body.patch)
+            if (!parsedPatch.ok) {
+              return json({ ok: false, reason: 'invalid', message: parsedPatch.message }, 400)
+            }
+            const merged = applyWorkspaceContextPatch(readWorkspaceContextConfig(ws.rootDir), parsedPatch.value)
+            writeWorkspaceContextConfig(ws.rootDir, merged)
+          }
+          options.onWorkspaceConfigChanged?.()
+          return workspaceConfigResponse(action, ws.rootDir, globalConfig)
+        } catch (error) {
+          const domainError = toContextContinuationError(error)
+          return json(
+            { ok: false, reason: domainError.code, message: domainError.message },
+            httpStatusForContextErrorCode(domainError.code),
+          )
+        }
+      }
+
+      const { sessionId } = body
       if (typeof sessionId !== 'string' || sessionId.trim() === '' || sessionId.includes('\0')) {
         return json({ ok: false, reason: 'invalid', message: 'Missing or invalid sessionId.' }, 400)
       }
       if (action !== 'list' && action !== 'handoff') {
-        return json({ ok: false, reason: 'invalid', message: 'action must be "list" or "handoff".' }, 400)
+        return json({ ok: false, reason: 'invalid', message: 'action must be "list", "handoff", "workspace-config-get", or "workspace-config-set".' }, 400)
       }
 
       let parsedHandoff: ParsedHandoffArgs | undefined
@@ -104,16 +194,22 @@ export function registerContextRecordsRoute(
         return json({ ok: false, reason: 'no-working-directory', message: 'No local working directory is available for this session.' }, 409)
       }
 
+      const globalConfig = options.getGlobalConfig()
       const service = createContextContinuationService({
         rootDir,
-        contextDir: getContextDir(),
+        ...globalConfig,
         surface: 'tool',
       })
       try {
         if (action === 'list') {
           return json(service.executeRecords({ action: 'list' }))
         }
-        return json(service.prepareHandoff(parsedHandoff!))
+        const effective = resolveEffectiveContextConfig({ rootDir, global: globalConfig })
+        const result = service.prepareHandoff(parsedHandoff!)
+        return json({
+          ...result,
+          ...(effective.workspaceConfig.opening !== undefined ? { workspaceOpening: effective.workspaceConfig.opening } : {}),
+        })
       } catch (error) {
         const domainError = toContextContinuationError(error)
         return json(

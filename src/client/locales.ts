@@ -59,6 +59,16 @@ export const en = {
   saving: 'Saving…',
   saveFailed: 'Could not save this setting. Try again.',
   unavailable: 'Settings are unavailable right now.',
+  workspaceMenuTitle: 'Context continuation · {state}',
+  workspaceMenuStateGlobal: 'Global default',
+  workspaceMenuStateCustom: 'Workspace',
+  workspaceMenuUseGlobal: 'Use global default',
+  workspaceMenuDirRow: 'Context folder: {dir}',
+  workspaceMenuRequireTemplate: 'Require record template (_template/README.md)',
+  workspaceMenuUnavailable: 'Context continuation settings unavailable',
+  workspaceMenuSaved: 'Saved workspace context continuation settings',
+  workspaceMenuCleared: 'Cleared workspace overrides; using global default',
+  workspaceMenuFailed: 'Could not update workspace context continuation settings',
 } as const satisfies Record<string, string> & Record<KnobsFeedbackKey, string>
 
 export type LabelKey = keyof typeof en
@@ -111,6 +121,16 @@ export const zh = {
   saving: '正在保存…',
   saveFailed: '保存设置失败，请重试。',
   unavailable: '当前无法读取设置。',
+  workspaceMenuTitle: '上下文接续 · {state}',
+  workspaceMenuStateGlobal: '全局默认',
+  workspaceMenuStateCustom: '工作区设置',
+  workspaceMenuUseGlobal: '使用全局默认',
+  workspaceMenuDirRow: '上下文目录：{dir}',
+  workspaceMenuRequireTemplate: '要求存在记录模板（_template/README.md）',
+  workspaceMenuUnavailable: '当前无法读取上下文接续设置',
+  workspaceMenuSaved: '已保存该工作区的上下文接续设置',
+  workspaceMenuCleared: '已清除工作区覆盖；恢复使用全局默认',
+  workspaceMenuFailed: '无法更新该工作区的上下文接续设置',
 } satisfies Record<LabelKey, string>
 
 export const ja = {
@@ -161,6 +181,16 @@ export const ja = {
   saving: '保存中…',
   saveFailed: '設定を保存できませんでした。もう一度お試しください。',
   unavailable: '現在この設定は利用できません。',
+  workspaceMenuTitle: 'コンテキスト継続 · {state}',
+  workspaceMenuStateGlobal: 'グローバル既定',
+  workspaceMenuStateCustom: 'ワークスペース',
+  workspaceMenuUseGlobal: 'グローバル既定を使用',
+  workspaceMenuDirRow: 'コンテキストフォルダ：{dir}',
+  workspaceMenuRequireTemplate: '記録テンプレートを必須にする（_template/README.md）',
+  workspaceMenuUnavailable: 'コンテキスト継続設定を読み込めません',
+  workspaceMenuSaved: 'ワークスペースのコンテキスト継続設定を保存しました',
+  workspaceMenuCleared: 'ワークスペースの上書きを解除しました',
+  workspaceMenuFailed: 'ワークスペース設定を更新できませんでした',
 } satisfies Record<LabelKey, string>
 
 export const de = {
@@ -211,6 +241,16 @@ export const de = {
   saving: 'Wird gespeichert…',
   saveFailed: 'Einstellung konnte nicht gespeichert werden. Bitte erneut versuchen.',
   unavailable: 'Einstellungen sind derzeit nicht verfügbar.',
+  workspaceMenuTitle: 'Kontextfortsetzung · {state}',
+  workspaceMenuStateGlobal: 'Globaler Standard',
+  workspaceMenuStateCustom: 'Arbeitsbereich',
+  workspaceMenuUseGlobal: 'Globalen Standard verwenden',
+  workspaceMenuDirRow: 'Kontextordner: {dir}',
+  workspaceMenuRequireTemplate: 'Eintragsvorlage verlangen (_template/README.md)',
+  workspaceMenuUnavailable: 'Einstellungen nicht verfügbar',
+  workspaceMenuSaved: 'Arbeitsbereichseinstellungen gespeichert',
+  workspaceMenuCleared: 'Arbeitsbereichsüberschreibungen entfernt',
+  workspaceMenuFailed: 'Arbeitsbereichseinstellungen konnten nicht aktualisiert werden',
 } satisfies Record<LabelKey, string>
 
 export const es = {
@@ -261,6 +301,16 @@ export const es = {
   saving: 'Guardando…',
   saveFailed: 'No se pudo guardar el ajuste. Inténtelo de nuevo.',
   unavailable: 'La configuración no está disponible en este momento.',
+  workspaceMenuTitle: 'Continuación de contexto · {state}',
+  workspaceMenuStateGlobal: 'Predeterminado global',
+  workspaceMenuStateCustom: 'Espacio de trabajo',
+  workspaceMenuUseGlobal: 'Usar el predeterminado global',
+  workspaceMenuDirRow: 'Carpeta de contexto: {dir}',
+  workspaceMenuRequireTemplate: 'Exigir plantilla de registro (_template/README.md)',
+  workspaceMenuUnavailable: 'Ajustes de continuación no disponibles',
+  workspaceMenuSaved: 'Ajustes del espacio de trabajo guardados',
+  workspaceMenuCleared: 'Se eliminaron los ajustes propios del espacio de trabajo',
+  workspaceMenuFailed: 'No se pudieron actualizar los ajustes del espacio de trabajo',
 } satisfies Record<LabelKey, string>
 
 export const fr = {
@@ -311,6 +361,16 @@ export const fr = {
   saving: 'Enregistrement…',
   saveFailed: 'Impossible d’enregistrer ce paramètre. Réessayez.',
   unavailable: 'Les paramètres sont actuellement indisponibles.',
+  workspaceMenuTitle: 'Continuation de contexte · {state}',
+  workspaceMenuStateGlobal: 'Valeur globale',
+  workspaceMenuStateCustom: 'Espace de travail',
+  workspaceMenuUseGlobal: 'Utiliser la valeur globale',
+  workspaceMenuDirRow: 'Dossier de contexte : {dir}',
+  workspaceMenuRequireTemplate: 'Exiger un modèle de note (_template/README.md)',
+  workspaceMenuUnavailable: 'Paramètres de continuation indisponibles',
+  workspaceMenuSaved: 'Paramètres de l’espace de travail enregistrés',
+  workspaceMenuCleared: 'Surcharges locales effacées ; valeur globale rétablie',
+  workspaceMenuFailed: 'Impossible de mettre à jour les paramètres de l’espace de travail',
 } satisfies Record<LabelKey, string>
 
 export const pt = {
@@ -361,6 +421,16 @@ export const pt = {
   saving: 'Salvando…',
   saveFailed: 'Não foi possível salvar esta configuração. Tente novamente.',
   unavailable: 'As configurações não estão disponíveis no momento.',
+  workspaceMenuTitle: 'Continuação de contexto · {state}',
+  workspaceMenuStateGlobal: 'Padrão global',
+  workspaceMenuStateCustom: 'Espaço de trabalho',
+  workspaceMenuUseGlobal: 'Usar o padrão global',
+  workspaceMenuDirRow: 'Pasta de contexto: {dir}',
+  workspaceMenuRequireTemplate: 'Exigir modelo de registro (_template/README.md)',
+  workspaceMenuUnavailable: 'Configurações de continuação indisponíveis',
+  workspaceMenuSaved: 'Configurações do espaço de trabalho salvas',
+  workspaceMenuCleared: 'Substituições do espaço de trabalho removidas',
+  workspaceMenuFailed: 'Não foi possível atualizar as configurações do espaço de trabalho',
 } satisfies Record<LabelKey, string>
 
 export const ru = {
@@ -411,6 +481,16 @@ export const ru = {
   saving: 'Сохранение…',
   saveFailed: 'Не удалось сохранить настройку. Попробуйте ещё раз.',
   unavailable: 'Настройки сейчас недоступны.',
+  workspaceMenuTitle: 'Продолжение контекста · {state}',
+  workspaceMenuStateGlobal: 'Глобальный по умолчанию',
+  workspaceMenuStateCustom: 'Рабочая область',
+  workspaceMenuUseGlobal: 'Использовать глобальный',
+  workspaceMenuDirRow: 'Папка контекста: {dir}',
+  workspaceMenuRequireTemplate: 'Требовать шаблон записи (_template/README.md)',
+  workspaceMenuUnavailable: 'Настройки продолжения контекста недоступны',
+  workspaceMenuSaved: 'Настройки рабочей области сохранены',
+  workspaceMenuCleared: 'Локальные настройки сброшены к глобальным',
+  workspaceMenuFailed: 'Не удалось обновить настройки рабочей области',
 } satisfies Record<LabelKey, string>
 
 export const labels = { en, zh, ja, de, es, fr, pt, ru } as const

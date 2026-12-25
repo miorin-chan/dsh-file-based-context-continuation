@@ -43,6 +43,11 @@ Open the plugin detail page in DSH to edit the four live settings (changes apply
 | Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. While placeholder mode is on, non-empty custom templates without `{{lifecycle}}` or `.deadbeef` append the placeholder rules automatically. Leave blank to pause prompt injection while keeping the reply action and command. |
 | New chat opening | Active UI language default | Prefilled after `@file` / `@folder/` chips and supports `{{dir}}`. Leave blank to prefill path references only; reset to track the interface language again. |
 
+- **Workspace-level `.dsh/context-continuation.json` menu**: Right-click a sidebar workspace
+  and open **Context continuation** to toggle **Start new records as placeholders**,
+  **Require record template**, or reset to **Use global default** (removing the file when empty).
+  Details and precedence rules live in the shared package design doc.
+
 ## Limitations
 
 - Reply link matching parses only Markdown links; unlinked plain-text paths and paths in code spans are ignored.

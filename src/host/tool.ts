@@ -19,6 +19,7 @@ import {
   isPathWithinRoots,
   parseContextRecordsArgs,
   resolveContextPaths,
+  resolveEffectiveContextConfig,
   toContextContinuationError,
   type ContextRecordsExecutionResult,
 } from '@miorin/file-based-context-continuation/node'
@@ -201,7 +202,11 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
         return failure('no-working-directory', 'No local working directory is available for this session.')
       }
 
-      const contextDir = deps.getContextDir()
+      const globalConfig = {
+        contextDir: deps.getContextDir(),
+        placeholderByDefault: deps.getPlaceholderByDefault?.() ?? false,
+      }
+      const effective = resolveEffectiveContextConfig({ rootDir, global: globalConfig })
       const args = parsed.value
       const isMutation = (args.action === 'create' || args.action === 'establish' || args.action === 'archive')
         && args.dryRun !== true
@@ -211,7 +216,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
           agent,
           action: args.action,
           rootDir,
-          contextDir,
+          contextDir: effective.contextDir,
           exec,
         })
         if (denied !== undefined) return denied
@@ -220,8 +225,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       try {
         return createContextContinuationService({
           rootDir,
-          contextDir,
-          placeholderByDefault: deps.getPlaceholderByDefault?.() ?? false,
+          ...globalConfig,
           surface: 'tool',
         }).executeRecords(args)
       } catch (error) {

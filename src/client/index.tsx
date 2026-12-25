@@ -18,6 +18,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { ChatConversationViewNode, ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
@@ -46,12 +47,14 @@ import { registerContextContinueCommand, type ConfigMirrorSnapshot } from './com
 import { ContextContinueIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
 import { ContextContinuationSettings } from './settings.js'
+import { createWorkspaceConfigClient, registerWorkspaceContextMenu } from './workspace-menu.js'
 
 const ASSISTANT_ACTIONS_SLOT = 'conversation.chat.assistant-actions'
 const CONFIG_SLOT = 'plugins.bundle.config'
 
 const DEFAULT_MIRROR: ConfigMirrorSnapshot = {
   contextDir: DEFAULT_CONFIG.contextDir,
+  placeholderByDefault: DEFAULT_CONFIG.placeholderByDefault,
   opening: DEFAULT_CONFIG.opening,
 }
 
@@ -65,6 +68,7 @@ function mirrorFromForm(form: ConfigForm<ContextContinuationConfig> | undefined)
   const snap = form.getSnapshot()
   return {
     contextDir: normalizeContextDir(snap.value?.contextDir),
+    placeholderByDefault: snap.value?.placeholderByDefault === true,
     opening: normalizeTemplateConfig(snap.value?.opening),
   }
 }
@@ -142,6 +146,7 @@ interface ActionInjected {
   readonly configStore: {
     readonly subscribe: (listener: () => void) => () => void
     readonly getSnapshot: () => ConfigMirrorSnapshot
+    readonly getForWorkspace: (workspaceId: WorkspaceId | undefined) => ConfigMirrorSnapshot
   }
   readonly continueFromContext: ReturnType<typeof createContinueFromContextAction>
 }
@@ -203,6 +208,7 @@ function ContinueButton({
               sourceSessionId: sessionId,
               targets,
               openingText,
+              localizedDefaultOpening: t('defaultOpening'),
               archiveSource: shouldArchiveOnClick(event, canArchive),
               resolveViaHost: true,
               continueFailedText: t('continueFailed'),
@@ -251,10 +257,14 @@ function ContextContinueAction(props: ActionProps): ReactNode {
   } = props
   const cachedNodeKey = useRef<string | null>(null)
   const markdown = useChat(chat => assistantMarkdownOf(chat, messageId, cachedNodeKey))
-  const config = useSyncExternalStore(configStore.subscribe, configStore.getSnapshot, configStore.getSnapshot)
   const subagent = useSession(state => state.subagent)
   const remoteHost = useProjection?.('workingDirectoryHost')
   const workspace = useWorkspaces(state => state.items.find(item => item.sessionIds.includes(sessionId)))
+  const config = useSyncExternalStore(
+    configStore.subscribe,
+    () => configStore.getForWorkspace(workspace?.workspaceId),
+    () => configStore.getForWorkspace(workspace?.workspaceId),
+  )
   const archived = useWorkspaces(state => state.archivedSessionIds.includes(sessionId))
   const canArchive = useAccess('workspace/archiveSession') && !archived
   const cwd = useSessions(list => sessionWorkingDirectory(list, sessionId, workspace?.path))
@@ -306,19 +316,36 @@ export function apply(ctx: Context): void {
     return () => { style.remove() }
   }, `${ENTRY_ID}: styles`)
 
+  const actionLifetime = new AbortController()
+  ctx.effect(() => () => { actionLifetime.abort() }, `${ENTRY_ID}: action lifetime`)
+  const continueFromContext = createContinueFromContextAction(ctx, actionLifetime.signal)
+  const workspaceConfigClient = createWorkspaceConfigClient({
+    signal: actionLifetime.signal,
+    loadFailedText: () => ctx.locale.bind(namespace)('workspaceMenuUnavailable'),
+  })
+
   let configForm: ConfigForm<ContextContinuationConfig> | undefined
   let currentConfig: ConfigMirrorSnapshot = DEFAULT_MIRROR
+  const mergedConfigCache = new Map<string, ConfigMirrorSnapshot>()
   const configListeners = new Set<() => void>()
+
+  const notifyConfig = (): void => {
+    mergedConfigCache.clear()
+    for (const listener of configListeners) listener()
+  }
 
   const refreshConfig = (): void => {
     const next = mirrorFromForm(configForm)
     if (
       next.contextDir === currentConfig.contextDir
+      && next.placeholderByDefault === currentConfig.placeholderByDefault
       && sameTemplateConfig(next.opening, currentConfig.opening)
     ) return
     currentConfig = next
-    for (const listener of configListeners) listener()
+    notifyConfig()
   }
+
+  ctx.effect(() => workspaceConfigClient.subscribe(notifyConfig), `${ENTRY_ID}: workspace config mirror`)
 
   const configStore = {
     subscribe(listener: () => void): (() => void) {
@@ -326,6 +353,20 @@ export function apply(ctx: Context): void {
       return () => { configListeners.delete(listener) }
     },
     getSnapshot: (): ConfigMirrorSnapshot => currentConfig,
+    getForWorkspace(workspaceId: WorkspaceId | undefined): ConfigMirrorSnapshot {
+      if (workspaceId === undefined) return currentConfig
+      const wsCfg = workspaceConfigClient.get(workspaceId)
+      if (wsCfg === undefined) return currentConfig
+      const cached = mergedConfigCache.get(workspaceId)
+      if (cached !== undefined) return cached
+      const merged: ConfigMirrorSnapshot = {
+        contextDir: wsCfg.contextDir ?? currentConfig.contextDir,
+        placeholderByDefault: wsCfg.placeholderByDefault ?? currentConfig.placeholderByDefault,
+        opening: wsCfg.opening ?? currentConfig.opening,
+      }
+      mergedConfigCache.set(workspaceId, merged)
+      return merged
+    },
   }
 
   ctx.inject(['slots', 'locale', 'configForms'], (scope) => {
@@ -352,10 +393,6 @@ export function apply(ctx: Context): void {
     }, ContextContinuationSettings)), `${ENTRY_ID}: settings`)
   })
 
-  const actionLifetime = new AbortController()
-  ctx.effect(() => () => { actionLifetime.abort() }, `${ENTRY_ID}: action lifetime`)
-  const continueFromContext = createContinueFromContextAction(ctx, actionLifetime.signal)
-
   ctx.effect(() => ctx.slots.inject(ASSISTANT_ACTIONS_SLOT, () => ctx.slots.register({
     name: ASSISTANT_ACTIONS_SLOT,
     id: ENTRY_ID,
@@ -371,8 +408,26 @@ export function apply(ctx: Context): void {
       commandUi: scope.commandUi,
       inputTriggers: scope.inputTriggers,
       effect: scope.effect.bind(scope),
-      getConfig: () => configStore.getSnapshot(),
+      getConfig: (sessionId) => {
+        if (sessionId === undefined) return configStore.getSnapshot()
+        const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
+        return configStore.getForWorkspace(workspace?.workspaceId)
+      },
       continueFromContext,
+    })
+  })
+
+  ctx.inject(['contextMenus'], (scope) => {
+    const list = ctx.workspaces.list as { subscribe?: (listener: () => void) => () => void }
+    registerWorkspaceContextMenu({
+      locale: ctx.locale,
+      slots: ctx.slots,
+      contextMenus: scope.contextMenus,
+      effect: scope.effect.bind(scope),
+      client: workspaceConfigClient,
+      getGlobalConfig: () => configStore.getSnapshot(),
+      listWorkspaceIds: () => ctx.workspaces.list.getSnapshot().items.map(item => item.workspaceId),
+      subscribeWorkspaces: typeof list.subscribe === 'function' ? listener => list.subscribe!(listener) : undefined,
     })
   })
 }

@@ -11,7 +11,12 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MatchedContextTarget } from '@miorin/file-based-context-continuation/core'
+import {
+  DEFAULT_CONFIG,
+  normalizeTemplateConfig,
+  resolveOpeningText,
+  type MatchedContextTarget,
+} from '@miorin/file-based-context-continuation/core'
 import { RECORDS_API_PATH } from '../lib/dsh.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -24,6 +29,7 @@ export interface ContinueRequest {
   readonly sourceSessionId: SessionId
   readonly targets: readonly MatchedContextTarget[]
   readonly openingText: string
+  readonly localizedDefaultOpening?: string
   readonly archiveSource: boolean
   readonly resolveViaHost?: boolean
   readonly continueFailedText: string
@@ -122,6 +128,7 @@ export function createContinueFromContextAction(
     if (signal.aborted || request.targets.length === 0) return false
 
     let resolvedTargets = request.targets
+    let openingText = request.openingText
     if (request.resolveViaHost) {
       try {
         const data = await postContextRecordsRoute(
@@ -142,6 +149,13 @@ export function createContinueFromContextAction(
           return false
         }
         resolvedTargets = verified
+        if (Object.hasOwn(data, 'workspaceOpening')) {
+          openingText = resolveOpeningText({
+            contextDir: typeof data.contextDir === 'string' ? data.contextDir : DEFAULT_CONFIG.contextDir,
+            opening: normalizeTemplateConfig(data.workspaceOpening),
+            localizedDefaultOpening: request.localizedDefaultOpening,
+          })
+        }
       } catch {
         notifyError(request.sourceSessionId, request.continueFailedText)
         return false
@@ -192,9 +206,9 @@ export function createContinueFromContextAction(
         if (!input.addReferences(references)) {
           throw new Error('Could not insert context references into the new draft')
         }
-        if (request.openingText !== '') {
+        if (openingText !== '') {
           const result = ctx.conversation.input.requestDraftInitialization(reference.binding, {
-            prompt: request.openingText,
+            prompt: openingText,
             whenDraftExists: 'append',
           })
           if (result === 'blocked') {

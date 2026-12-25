@@ -13,7 +13,7 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { CommandUiContract, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { CommandClaim, InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { resolveOpeningText, type TemplateConfig } from '@miorin/file-based-context-continuation/core'
+import { normalizeTemplateConfig, resolveOpeningText, type TemplateConfig } from '@miorin/file-based-context-continuation/core'
 import { CONTINUE_COMMAND_NAME, ENTRY_ID } from '../lib/dsh.js'
 import {
   isMatchedTarget,
@@ -35,6 +35,7 @@ interface RecordRow {
 /** Live client mirror of the Host configuration. */
 export interface ConfigMirrorSnapshot {
   readonly contextDir: string
+  readonly placeholderByDefault: boolean
   readonly opening: TemplateConfig
 }
 
@@ -44,7 +45,7 @@ export interface ContextContinueCommandDeps {
   readonly commandUi: Pick<CommandUiContract, 'register' | 'dismiss'>
   readonly inputTriggers: Pick<InputTriggerServiceContract, 'registerSource'>
   readonly effect: Context['effect']
-  readonly getConfig: () => ConfigMirrorSnapshot
+  readonly getConfig: (sessionId?: SessionId) => ConfigMirrorSnapshot
   readonly continueFromContext: ReturnType<typeof createContinueFromContextAction>
   readonly fetchImpl?: typeof fetch
 }
@@ -106,10 +107,13 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
     }
     const targets = Array.isArray(data.targets) ? data.targets.filter(isMatchedTarget) : []
     if (targets.length === 0) throw new Error(t('commandEmptyTargets'))
-    const cfg = deps.getConfig()
+    const cfg = deps.getConfig(sessionId)
+    const opening = Object.hasOwn(data, 'workspaceOpening')
+      ? normalizeTemplateConfig(data.workspaceOpening)
+      : cfg.opening
     const openingText = resolveOpeningText({
       contextDir: typeof data.contextDir === 'string' ? data.contextDir : cfg.contextDir,
-      opening: cfg.opening,
+      opening,
       localizedDefaultOpening: t('defaultOpening'),
     })
     const ok = await deps.continueFromContext({

@@ -126,12 +126,15 @@ function createMockClient(opts: {
   commandApp?: ReturnType<typeof createCommandTest>
   subagentAddr?: unknown
   remoteHost?: unknown
+  withContextMenus?: boolean
 }) {
   let activeLocale = opts.locale ?? 'en'
   let subagentAddr = opts.subagentAddr
   let remoteHost = opts.remoteHost
   const dicts = new Map<string, Record<string, Record<string, string>>>()
   const registeredSlots = new Map<string, { options: Record<string, unknown>; Component: React.ComponentType<any> }>()
+  const registeredMenus: { id: string; target: string; order: number; resolve: (t: unknown, s: AbortSignal) => Promise<any[]> }[] = []
+  const menuNotices: { text: string; success?: boolean }[] = []
   const createdSessions: Record<string, unknown>[] = []
   const addedRefs: unknown[] = []
   const draftInits: unknown[] = []
@@ -159,6 +162,7 @@ function createMockClient(opts: {
   const ctx = {
     locale: opts.commandApp?.locale ?? {
       register: (ns: string, table: Record<string, Record<string, string>>) => (dicts.set(ns, table), () => { dicts.delete(ns) }),
+      bind: (ns: string) => t(ns),
       getSnapshot: () => ({ active: activeLocale }),
     },
     slots: {
@@ -168,6 +172,15 @@ function createMockClient(opts: {
     },
     ...(opts.form ? { configForms: { get: () => opts.form } } : {}),
     ...(opts.commandApp ? { commandUi: opts.commandApp.commandUi, inputTriggers: opts.commandApp.inputTriggers } : {}),
+    ...(opts.withContextMenus ? {
+      contextMenus: {
+        register: (entry: typeof registeredMenus[number]) => {
+          registeredMenus.push(entry)
+          return () => { const idx = registeredMenus.indexOf(entry); if (idx !== -1) registeredMenus.splice(idx, 1) }
+        },
+        notify: (text: string, success?: boolean) => { menuNotices.push({ text, success }) },
+      },
+    } : {}),
     sessions: {
       list: { getSnapshot: () => sessionsListState, subscribe: () => () => {} },
       binding: (id: string) => ({ ctx: { sessionId: id }, session: sharedSession }),
@@ -203,7 +216,7 @@ function createMockClient(opts: {
 
   return {
     ctx: ctx as unknown as Context,
-    registeredSlots, createdSessions, addedRefs, draftInits, openedSessions, archivedSessions,
+    registeredSlots, registeredMenus, menuNotices, createdSessions, addedRefs, draftInits, openedSessions, archivedSessions,
     workspacesState, sessionsListState, t,
     setLocale: (next: string) => { activeLocale = next },
     setSubagent: (next: unknown) => { subagentAddr = next },
@@ -450,5 +463,87 @@ test('/context-continue restricts to root local sessions, searches in zh/en, pic
   } finally {
     client.dispose()
     app.dispose()
+  }
+})
+
+test('workspace context menu toggles .dsh/context-continuation.json flags, resets to global, and updates reply action', async () => {
+  const container = document.getElementById('root')!
+  let root: Root | undefined
+  let wsConfig: Record<string, unknown> = { contextDir: 'notes', opening: { mode: 'custom', template: 'Workspace {{dir}}/' } }
+  const routeCalls: Record<string, unknown>[] = []
+  const fetchImpl: typeof fetch = async (input, init) => {
+    assert.equal(String(input), RECORDS_API_PATH)
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    routeCalls.push(body)
+    if (body.action === 'workspace-config-get') {
+      return Response.json({ ok: true, action: 'workspace-config-get', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
+    }
+    if (body.action === 'workspace-config-set') {
+      wsConfig = body.reset === true ? {} : { ...wsConfig, ...(body.patch as Record<string, unknown>) }
+      return Response.json({ ok: true, action: 'workspace-config-set', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
+    }
+    return Response.json({
+      ok: true, action: 'handoff', contextDir: 'notes', workspaceOpening: wsConfig.opening,
+      targets: [{ kind: 'file', path: '/repo/notes/2026-12-25-a/README.md', subpath: '2026-12-25-a/README.md', label: 'README.md', mention: '@/repo/notes/2026-12-25-a/README.md' }],
+    })
+  }
+
+  try {
+    const client = createMockClient({ locale: 'zh', form: createFakeForm().form, withContextMenus: true })
+    loadClientModule(fetchImpl).apply(client.ctx)
+    // Wait for initial workspace config prime so reply button sees workspace contextDir 'notes'.
+    await new Promise(r => setTimeout(r, 15))
+
+    const menu = client.registeredMenus[0]!
+    assert.equal(menu.target, 'workspace')
+    assert.equal(menu.id, 'workspace.context-continuation')
+    const target = { workspaceId: 'ws-1', path: '/repo', displayTitle: 'repo' }
+    const [parent] = await menu.resolve(target, new AbortController().signal)
+    assert.ok(parent.label.includes('工作区设置'))
+    assert.equal(parent.children.find((c: { id: string }) => c.id === 'dir')?.label, '上下文目录：notes')
+    const togglePlaceholder = parent.children.find((c: { id: string }) => c.id === 'toggle-placeholder')!
+    await togglePlaceholder.run()
+    assert.deepEqual(plain(routeCalls.at(-1)), { action: 'workspace-config-set', workspaceId: 'ws-1', patch: { placeholderByDefault: true } })
+    assert.ok(client.menuNotices.at(-1)?.success === true)
+
+    const [afterToggle] = await menu.resolve(target, new AbortController().signal)
+    assert.ok(afterToggle.children.find((c: { id: string }) => c.id === 'toggle-placeholder')?.label.endsWith(' ✓'))
+    await afterToggle.children.find((c: { id: string }) => c.id === 'toggle-require-template')!.run()
+    assert.deepEqual(plain(routeCalls.at(-1)), { action: 'workspace-config-set', workspaceId: 'ws-1', patch: { requireTemplate: true } })
+
+    const entry = client.registeredSlots.get('conversation.chat.assistant-actions')!
+    const injected = (entry.options.inject as () => Record<string, unknown>)()
+    root = createRoot(container)
+    const chat = { nodes: new Map([['n1', { key: 'n1', kind: 'assistant-step', data: { finalNode: { messageId: 'm-1' }, blocks: [{ kind: 'text', text: '[README](notes/2026-12-25-a/README.md)' }] } }]]) }
+    await act(async () => {
+      root!.render(React.createElement(entry.Component, {
+        ...injected, sessionId: 's-source', messageId: 'm-1',
+        useChat: (sel: (s: unknown) => unknown) => sel(chat),
+        useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
+        useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
+        useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
+        useProjection: () => null,
+        useAccess: () => true, useWorkspaceAccess: () => true,
+        t: client.t('dsh-file-based-context-continuation'),
+      }))
+    })
+    const btn = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')!
+    assert.ok(btn)
+    await act(async () => { btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.deepEqual(plain(client.draftInits), [{ prompt: 'Workspace notes/', whenDraftExists: 'append' }])
+
+    await act(async () => {
+      await afterToggle.children.find((c: { id: string }) => c.id === 'global')!.run()
+    })
+    assert.deepEqual(plain(routeCalls.at(-1)), { action: 'workspace-config-set', workspaceId: 'ws-1', reset: true })
+    const [afterReset] = await menu.resolve(target, new AbortController().signal)
+    assert.ok(afterReset.label.includes('全局默认'))
+    assert.equal(afterReset.children.find((c: { id: string }) => c.id === 'global')?.disabled, true)
+
+    client.dispose()
+  } finally {
+    if (root) await act(async () => { root!.unmount() })
+    container.innerHTML = ''
+    document.head.innerHTML = ''
   }
 })
