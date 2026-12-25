@@ -46,7 +46,10 @@
 - 不改动 DSH 本体或私有实现，启停时完整释放提示词段、工具注册、owner 路由、斜杠命令与界面入口。
 - 详情页仅展示一两句简介、一张结果图和原生设置面板，完整说明与限制放在 `README.md` / `README.zh.md`。
 - 本插件作为 DSH 薄适配层，目录校验、提示词模板展开、八语默认开场白、Markdown 链接解析与记录生命周期均复
-  用共享包 [`@miorin/file-based-context-continuation`](../../packages/file-based-context-continuation/DESIGN.md)；
+  用共享包 [`@miorin/file-based-context-continuation`](../../packages/file-based-context-continuation/DESIGN.md)：
+  浏览器端仅调用零依赖的 `./core` 决定按钮显隐，宿主端提示词装配、
+  `context_records` 工具与同源 owner 路由则委托 `./node` 的 `ContextContinuationService`、
+  领域错误码（`ContextErrorCode` / `httpStatusForContextErrorCode`）与双模态渲染器 `formatContextResult`；
   CLI（`fbcc`）与 stdio MCP Server 归属该共享包。
 
 ## 验收标准

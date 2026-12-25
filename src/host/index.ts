@@ -22,9 +22,9 @@ import z from '@deepseek-ai/schemastery'
 import {
   DEFAULT_CONFIG,
   normalizeContextDir,
-  resolvePromptText,
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
+import { createContextContinuationService } from '@miorin/file-based-context-continuation/node'
 import {
   ENTRY_ID,
   PROMPT_RETIREMENT,
@@ -84,11 +84,15 @@ export function apply(ctx: Context, config?: HostConfig): void {
   const currentPlaceholderByDefault = (): boolean =>
     Boolean(readVolatile(config?.placeholderByDefault, DEFAULT_CONFIG.placeholderByDefault))
 
-  const currentPromptText = (): string => resolvePromptText({
-    contextDir: readVolatile(config?.contextDir, DEFAULT_CONFIG.contextDir),
+  const hostService = createContextContinuationService(() => ({
+    contextDir: currentContextDir(),
     placeholderByDefault: currentPlaceholderByDefault(),
     prompt: readVolatile(config?.prompt, DEFAULT_CONFIG.prompt),
-  })
+    opening: readVolatile(config?.opening, DEFAULT_CONFIG.opening),
+    surface: 'tool',
+  }))
+
+  const currentPromptText = (): string => hostService.getPrompt().prompt
 
   const baseOrder = ctx.systemPrompt.getSectionOrder?.('DELIVERABLE_FILE_REFERENCES' as PromptSectionOrderName)
   const order = (typeof baseOrder === 'number' ? baseOrder : 9000) + 50

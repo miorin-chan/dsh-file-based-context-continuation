@@ -7,6 +7,7 @@ import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { TemplateConfig } from '@miorin/file-based-context-continuation/core'
+import { formatContextResult, type ContextRecordsExecutionResult } from '@miorin/file-based-context-continuation/node'
 import { apply, Config, inject, name } from '../index.js'
 import { PROMPT_RETIREMENT, PROMPT_SECTION_NAME, RECORDS_API_PATH, TOOL_NAME } from '../lib/dsh.js'
 
@@ -178,8 +179,13 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     assert.equal(stub.placeholderPath, 'docs/context/2026-12-24-stub/.deadbeef')
     assert.ok((tool.output?.render?.({}, stub) ?? []).some(b => b.type === 'text' && b.text.includes('Next:') && b.text.includes('establish')))
 
-    const audit = await tool.execute({ action: 'audit' }, makeExec(host.agent)) as Record<string, unknown>
-    assert.ok((tool.output?.render?.({}, audit) ?? []).some(b => b.type === 'text' && b.text.includes('2026-12-24-stub')))
+    const audit = await tool.execute({ action: 'audit' }, makeExec(host.agent)) as ContextRecordsExecutionResult
+    assert.deepEqual(tool.output?.render?.({}, audit), [{ type: 'text', text: formatContextResult(audit).text }])
+
+    mkdirSync(join(root, 'docs/context/2026-12-24-active/scratch'), { recursive: true })
+    writeFileSync(join(root, 'docs/context/2026-12-24-active/scratch/tmp.log'), 'x', 'utf8')
+    const scratchBlocked = await tool.execute({ action: 'archive', task: 'active' }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(scratchBlocked.reason, 'scratch-not-empty')
 
     const override = await tool.execute({ action: 'create', slug: 'override', date: '2026-12-24', placeholder: false }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(override.placeholderPath, undefined)
@@ -249,7 +255,12 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
 
     assert.equal((await post(route, { action: 'handoff', sessionId: 'session-1' })).status, 400)
     assert.equal((await post(route, { action: 'handoff', sessionId: 'session-1', task: 'demo', paths: ['records/2026-12-24-demo'] })).status, 400)
-    assert.equal((await post(route, { action: 'handoff', sessionId: 'session-1', task: 'unknown' })).status, 404)
+    const missingTask = await post(route, { action: 'handoff', sessionId: 'session-1', task: 'unknown' })
+    assert.equal(missingTask.status, 404)
+    assert.equal(missingTask.json.reason, 'not-found')
+    const outsidePath = await post(route, { action: 'handoff', sessionId: 'session-1', paths: ['../outside.md'] })
+    assert.equal(outsidePath.status, 400)
+    assert.equal(outsidePath.json.reason, 'outside-context')
     assert.equal((await post(route, { action: 'list', sessionId: 'missing' })).json.reason, 'unavailable')
     assert.equal((await post(route, { action: 'delete', sessionId: 'session-1' })).status, 400)
 

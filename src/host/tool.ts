@@ -13,10 +13,12 @@ import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory
 import {
   CONTEXT_RECORDS_ACTIONS,
   CONTEXT_RECORDS_PARAMETERS_SCHEMA,
-  executeContextRecords,
+  createContextContinuationService,
+  formatContextResult,
   isPathWithinRoots,
   parseContextRecordsArgs,
   resolveContextPaths,
+  toContextContinuationError,
   type ContextRecordsExecutionResult,
 } from '@miorin/file-based-context-continuation/node'
 import { TOOL_NAME } from '../lib/dsh.js'
@@ -70,67 +72,7 @@ function renderResult(_args: unknown, value: unknown): ContentBlock[] {
       : 'Context records call failed.'
     return [{ type: 'text', text: msg }]
   }
-  const result = value as ContextRecordsExecutionResult
-  switch (result.action) {
-    case 'list': {
-      if (result.records.length === 0) {
-        return [{ type: 'text', text: `No active context records under ${result.contextDir}/.` }]
-      }
-      const lines = result.records.map((record) => {
-        const flags = [
-          record.status,
-          record.hasPlaceholder ? 'placeholder' : '',
-          record.scratchEntries > 0 ? `scratch=${record.scratchEntries}` : '',
-        ].filter(Boolean).join(', ')
-        return `- ${record.name}${flags ? ` [${flags}]` : ''} — ${record.title} (${record.files.length} file(s))`
-      })
-      return [{ type: 'text', text: `Active records under ${result.contextDir}/:\n${lines.join('\n')}` }]
-    }
-    case 'create': {
-      const prefix = result.dryRun ? '[dry-run] ' : ''
-      const marker = result.placeholderPath !== undefined ? ` (placeholder: ${result.placeholderPath})` : ''
-      const lines = [`${prefix}Created ${result.readmePath}${marker}`]
-      if (result.nextStep !== undefined) lines.push(`Next: ${result.nextStep}`)
-      return [{ type: 'text', text: lines.join('\n') }]
-    }
-    case 'establish': {
-      const prefix = result.dryRun ? '[dry-run] ' : ''
-      const notes = [
-        result.hadPlaceholder ? 'removed .deadbeef' : 'no .deadbeef marker',
-        result.updatedStatus ? 'status promoted' : 'status unchanged',
-      ].join(', ')
-      return [{ type: 'text', text: `${prefix}Established ${result.taskDir} (${notes})` }]
-    }
-    case 'archive': {
-      const prefix = result.dryRun ? '[dry-run] ' : ''
-      const lines = [`${prefix}Archived ${result.source} -> ${result.destination} (${result.bucket})`]
-      if (result.droppedScratchEntries.length > 0) {
-        lines.push(`Dropped ${result.droppedScratchEntries.length} scratch entry(ies).`)
-      }
-      for (const ref of result.externalReferences) {
-        lines.push(`External reference: ${ref.file}:${ref.line} (update to ${result.destination})`)
-      }
-      return [{ type: 'text', text: lines.join('\n') }]
-    }
-    case 'audit': {
-      const lines = [
-        `Audit (${result.contextDir}/): ${result.duplicates.length} duplicate(s), ${result.nonEmptyScratch.length} non-empty scratch dir(s), ${result.placeholders.length} placeholder warning(s).`,
-      ]
-      for (const dup of result.duplicates) {
-        lines.push(`- duplicate: ${dup.taskDir} also exists at ${dup.archiveDir}`)
-      }
-      for (const item of result.nonEmptyScratch) {
-        lines.push(`- non-empty scratch: ${item.scratchDir} (${item.entries.length} entries: ${item.entries.slice(0, 5).join(', ')}${item.entries.length > 5 ? `, +${item.entries.length - 5} more` : ''})`)
-      }
-      for (const item of result.placeholders) {
-        const state = item.assessment.looksLikePlaceholder
-          ? `unestablished (${item.assessment.substantiveLines} line(s), ${item.assessment.substantiveChars} char(s) beyond template)`
-          : `established: ${item.assessment.reasons.join('; ')}`
-        lines.push(`- placeholder: ${item.taskDir} (${state})`)
-      }
-      return [{ type: 'text', text: lines.join('\n') }]
-    }
-  }
+  return [{ type: 'text', text: formatContextResult(value as ContextRecordsExecutionResult).text }]
 }
 
 const OUTPUT_SCHEMA: JsonSchemaNode = {
@@ -279,14 +221,16 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       }
 
       try {
-        return executeContextRecords(args, {
+        return createContextContinuationService({
           rootDir,
           contextDir,
           placeholderByDefault: deps.getPlaceholderByDefault?.() ?? false,
-        })
+          surface: 'tool',
+        }).executeRecords(args)
       } catch (error) {
         if (exec.signal.aborted) throw error
-        return failure('operation-failed', error instanceof Error ? error.message : String(error))
+        const domainError = toContextContinuationError(error)
+        return failure(domainError.code, domainError.message)
       }
     },
   }
