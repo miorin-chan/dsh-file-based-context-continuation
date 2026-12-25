@@ -10,6 +10,7 @@ import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ApprovalOutcome, ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
+import { isPlainObject } from '@miorin/file-based-context-continuation/core'
 import {
   CONTEXT_RECORDS_ACTIONS,
   CONTEXT_RECORDS_PARAMETERS_SCHEMA,
@@ -61,13 +62,9 @@ function failure(reason: string, message: string): ToolFailure {
   return { ok: false, reason, message }
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
 function renderResult(_args: unknown, value: unknown): ContentBlock[] {
-  if (!isRecord(value) || value.ok !== true) {
-    const msg = isRecord(value) && typeof value.message === 'string'
+  if (!isPlainObject(value) || value.ok !== true) {
+    const msg = isPlainObject(value) && typeof value.message === 'string'
       ? value.message
       : 'Context records call failed.'
     return [{ type: 'text', text: msg }]

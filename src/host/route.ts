@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-working-directory'
+import { isPlainObject } from '@miorin/file-based-context-continuation/core'
 import {
   createContextContinuationService,
   httpStatusForContextErrorCode,
@@ -18,7 +19,7 @@ import {
   type ParsedHandoffArgs,
 } from '@miorin/file-based-context-continuation/node'
 import { ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
-import { isRecord, isSubagentSession } from './tool.js'
+import { isSubagentSession } from './tool.js'
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' }
 
@@ -46,7 +47,7 @@ export function registerContextRecordsRoute(
       } catch {
         return json({ ok: false, reason: 'invalid', message: 'Request body must be valid JSON.' }, 400)
       }
-      if (!isRecord(body)) {
+      if (!isPlainObject(body)) {
         return json({ ok: false, reason: 'invalid', message: 'Request body must be a JSON object.' }, 400)
       }
 
