@@ -204,12 +204,7 @@ export function registerContextRecordsRoute(
         if (action === 'list') {
           return json(service.executeRecords({ action: 'list' }))
         }
-        const effective = resolveEffectiveContextConfig({ rootDir, global: globalConfig })
-        const result = service.prepareHandoff(parsedHandoff!)
-        return json({
-          ...result,
-          ...(effective.workspaceConfig.opening !== undefined ? { workspaceOpening: effective.workspaceConfig.opening } : {}),
-        })
+        return json(service.prepareHandoff(parsedHandoff!))
       } catch (error) {
         const domainError = toContextContinuationError(error)
         return json(

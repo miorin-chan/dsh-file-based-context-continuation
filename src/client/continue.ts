@@ -11,12 +11,7 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import {
-  DEFAULT_CONFIG,
-  normalizeTemplateConfig,
-  resolveOpeningText,
-  type MatchedContextTarget,
-} from '@miorin/file-based-context-continuation/core'
+import type { MatchedContextTarget } from '@miorin/file-based-context-continuation/core'
 import { RECORDS_API_PATH } from '../lib/dsh.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -25,11 +20,22 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
   }
 }
 
+/** Minimal reader matching DSH `LocaleRuntime` and lightweight test doubles. */
+export interface ActiveLocaleReader {
+  readonly getLocale?: () => { readonly active: string }
+  readonly getSnapshot?: () => { readonly active: string }
+}
+
+/** Return the active UI locale tag when available. */
+export function readActiveLocale(locale: ActiveLocaleReader | undefined): string | undefined {
+  const active = locale?.getLocale?.().active ?? locale?.getSnapshot?.().active
+  return typeof active === 'string' && active.trim() !== '' ? active : undefined
+}
+
 export interface ContinueRequest {
   readonly sourceSessionId: SessionId
   readonly targets: readonly MatchedContextTarget[]
-  readonly openingText: string
-  readonly localizedDefaultOpening?: string
+  readonly openingText?: string
   readonly archiveSource: boolean
   readonly resolveViaHost?: boolean
   readonly continueFailedText: string
@@ -128,15 +134,17 @@ export function createContinueFromContextAction(
     if (signal.aborted || request.targets.length === 0) return false
 
     let resolvedTargets = request.targets
-    let openingText = request.openingText
+    let openingText = request.openingText ?? ''
     if (request.resolveViaHost) {
       try {
+        const locale = readActiveLocale(ctx.locale)
         const data = await postContextRecordsRoute(
           fetchImpl,
           {
             action: 'handoff',
             sessionId: request.sourceSessionId,
             paths: request.targets.map(target => target.path),
+            ...(locale !== undefined ? { locale } : {}),
           },
           signal,
           request.continueFailedText,
@@ -149,13 +157,7 @@ export function createContinueFromContextAction(
           return false
         }
         resolvedTargets = verified
-        if (Object.hasOwn(data, 'workspaceOpening')) {
-          openingText = resolveOpeningText({
-            contextDir: typeof data.contextDir === 'string' ? data.contextDir : DEFAULT_CONFIG.contextDir,
-            opening: normalizeTemplateConfig(data.workspaceOpening),
-            localizedDefaultOpening: request.localizedDefaultOpening,
-          })
-        }
+        openingText = typeof data.openingText === 'string' ? data.openingText : openingText
       } catch {
         notifyError(request.sourceSessionId, request.continueFailedText)
         return false

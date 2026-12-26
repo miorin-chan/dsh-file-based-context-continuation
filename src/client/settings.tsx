@@ -3,7 +3,7 @@
  * `@miorin/dsh-plugin-knobs-ui` and `@deepseek-ai/dsh-client-ui-primitives`.
  */
 
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   Button,
   IconContextInjectionOutlineMedium,
@@ -23,12 +23,13 @@ import {
   KNOBS_INPUT_GROUP_CLASS,
   KNOBS_PREVIEW_CLASS,
   KNOBS_RESET_BUTTON_CLASS,
-  KnobItem,
   KnobRow,
+  KnobTextarea,
   KnobsPanel,
   knobsFeedbackKey,
   knobsFeedbackTone,
   useKnobSave,
+  useKnobTextDraft,
 } from '@miorin/dsh-plugin-knobs-ui'
 import {
   DEFAULT_CONFIG,
@@ -53,78 +54,6 @@ const EXTRA_STYLES = `
 [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-dir-input {
   width: min(220px, 100%);
   min-width: 120px;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-block {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 12px 0;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .knobs-item:last-child > .dsh-fbcc-field-block {
-  padding-bottom: 4px;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px 12px;
-  min-width: 0;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-action {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  margin-inline-start: 4px;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea-wrap {
-  padding-inline-start: 32px;
-  min-width: 0;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea {
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm, 8px);
-  background: var(--dsw-alias-bg-layer-1, transparent);
-  color: var(--dsw-alias-label-primary);
-  font-family: var(--dsw-font-family);
-  font-size: 12.5px;
-  line-height: 1.55;
-  resize: vertical;
-  min-height: 76px;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea-tall {
-  min-height: 132px;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 1px;
-}
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-feedback {
-  margin: 0;
-  padding-inline-start: 32px;
-}
-@media (hover: hover) {
-  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea:hover:not(:disabled):not(:focus-visible) {
-    border-color: var(--dsw-alias-border-l3);
-  }
-}
-@media (pointer: coarse) {
-  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea {
-    font-size: 16px;
-  }
-}
-@container (max-width: 520px) {
-  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-textarea-wrap,
-  [data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-field-feedback {
-    padding-inline-start: 0;
-  }
 }
 `
 
@@ -203,16 +132,16 @@ function TextareaKnobRow({
   readonly t: SettingsProps['t']
 }): ReactNode {
   const id = useId()
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const skipBlurRef = useRef(false)
-  const [draft, setDraft] = useState(effectiveValue)
-  const [focused, setFocused] = useState(false)
-
-  useEffect(() => {
-    if (!focused) setDraft(effectiveValue)
-  }, [effectiveValue, focused])
-
   const save = useKnobSave<string | null>(onSave)
+  const textDraft = useKnobTextDraft<HTMLTextAreaElement>({
+    value: effectiveValue,
+    resetValue,
+    canEdit,
+    multiline: true,
+    onCommit: (draft) => {
+      if (draft !== effectiveValue) void save.commit(draft)
+    },
+  })
   const busy = save.pending !== undefined || status === 'loading'
   const feedbackKey = knobsFeedbackKey({
     status,
@@ -220,84 +149,44 @@ function TextareaKnobRow({
     saving: save.pending !== undefined,
     failed: save.failed,
   })
-  const hintText = hint?.(draft)
-
-  const commit = (): void => {
-    if (!canEdit || draft === effectiveValue) return
-    void save.commit(draft)
-  }
+  const feedback = feedbackKey !== undefined
+    ? { id: `${id}-status`, text: t(feedbackKey), tone: knobsFeedbackTone(feedbackKey) }
+    : undefined
+  const hintText = hint?.(textDraft.draft)
 
   return (
-    <KnobItem>
-      <div className="dsh-fbcc-field-block" aria-busy={busy || undefined}>
-        <div className="dsh-fbcc-field-head">
-          <span className="knobs-icon" aria-hidden="true">{icon}</span>
-          <div className="knobs-copy">
-            <div className="knobs-title-line">
-              <label className="knobs-title" htmlFor={id}>{title}</label>
-              {busy && <StateDot state="ongoing" size={12} />}
-            </div>
-            <p id={`${id}-help`} className="knobs-desc">{description}</p>
-            {hintText !== undefined && <p className={KNOBS_PREVIEW_CLASS}>{hintText}</p>}
-          </div>
-          <div className="dsh-fbcc-field-action">
-            <ResetButton
-              ariaLabel={resetAriaLabel}
-              tooltip={resetTooltip}
-              disabled={!canEdit || (!overridden && draft === resetValue)}
-              onReset={() => {
-                setDraft(resetValue)
-                if (focused) {
-                  skipBlurRef.current = true
-                  textareaRef.current?.blur()
-                }
-                if (overridden) void save.commit(null)
-              }}
-            />
-          </div>
-        </div>
-        <div className="dsh-fbcc-textarea-wrap">
-          <textarea
-            ref={textareaRef}
-            id={id}
-            className={tall ? 'dsh-fbcc-textarea dsh-fbcc-textarea-tall' : 'dsh-fbcc-textarea'}
-            value={draft}
-            disabled={!canEdit}
-            {...{ [dataAttr]: '' }}
-            aria-describedby={`${id}-help${feedbackKey !== undefined ? ` ${id}-status` : ''}`}
-            onFocus={() => { setFocused(true) }}
-            onBlur={() => {
-              const skip = skipBlurRef.current
-              skipBlurRef.current = false
-              setFocused(false)
-              if (!skip) commit()
-            }}
-            onChange={(event) => {
-              setDraft(event.currentTarget.value)
-            }}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                event.preventDefault()
-                commit()
-              } else if (event.key === 'Escape') {
-                skipBlurRef.current = true
-                setDraft(effectiveValue)
-                event.currentTarget.blur()
-              }
-            }}
-          />
-        </div>
-        {feedbackKey !== undefined && (
-          <p
-            id={`${id}-status`}
-            className="knobs-feedback dsh-fbcc-field-feedback"
-            role={knobsFeedbackTone(feedbackKey)}
-          >
-            {t(feedbackKey)}
-          </p>
-        )}
-      </div>
-    </KnobItem>
+    <KnobRow
+      aria-busy={busy || undefined}
+      icon={icon}
+      title={title}
+      titleFor={id}
+      indicator={busy ? <StateDot state="ongoing" size={12} /> : undefined}
+      description={description}
+      descriptionId={`${id}-help`}
+      extraCopy={hintText !== undefined ? <p className={KNOBS_PREVIEW_CLASS}>{hintText}</p> : undefined}
+      feedback={feedback}
+      control={(
+        <ResetButton
+          ariaLabel={resetAriaLabel}
+          tooltip={resetTooltip}
+          disabled={!canEdit || (!overridden && textDraft.draft === resetValue)}
+          onReset={() => {
+            textDraft.reset()
+            if (overridden) void save.commit(null)
+          }}
+        />
+      )}
+      below={(
+        <KnobTextarea
+          {...textDraft.fieldProps}
+          id={id}
+          tall={tall}
+          disabled={!canEdit}
+          {...{ [dataAttr]: '' }}
+          aria-describedby={`${id}-help${feedback !== undefined ? ` ${feedback.id}` : ''}`}
+        />
+      )}
+    />
   )
 }
 
@@ -313,8 +202,6 @@ function SettingsFormBody({ form, t }: {
 
   const dirId = useId()
   const placeholderDescId = useId()
-  const dirInputRef = useRef<HTMLInputElement>(null)
-  const skipDirBlurRef = useRef(false)
 
   const configuredDir = typeof value?.contextDir === 'string' ? value.contextDir : DEFAULT_CONFIG.contextDir
   const configuredPlaceholder = typeof value?.placeholderByDefault === 'boolean'
@@ -344,16 +231,7 @@ function SettingsFormBody({ form, t }: {
   const toTemplateConfig = (draft: string): TemplateConfig =>
     draft.trim() === '' ? { mode: 'disabled' } : { mode: 'custom', template: draft }
 
-  const [dirDraft, setDirDraft] = useState(configuredDir)
-  const [dirFocused, setDirFocused] = useState(false)
   const [dirError, setDirError] = useState<ContextDirError | null>(null)
-
-  useEffect(() => {
-    if (!dirFocused) {
-      setDirDraft(configuredDir)
-      setDirError(null)
-    }
-  }, [configuredDir, dirFocused])
 
   const saveDir = useKnobSave<string | null>(next =>
     next === null ? form.unset('contextDir') : form.set('contextDir', next),
@@ -361,6 +239,31 @@ function SettingsFormBody({ form, t }: {
   const savePlaceholder = useKnobSave<boolean | null>(next =>
     next === null ? form.unset('placeholderByDefault') : form.set('placeholderByDefault', next),
   )
+
+  const dirText = useKnobTextDraft<HTMLInputElement>({
+    value: configuredDir,
+    resetValue: DEFAULT_CONFIG.contextDir,
+    canEdit,
+    onCommit: (draft) => {
+      const check = validateContextDir(draft)
+      if (!check.ok) {
+        setDirError(check.reason)
+        return
+      }
+      setDirError(null)
+      if (check.normalized !== configuredDir) void saveDir.commit(check.normalized)
+      return check.normalized
+    },
+    onDraftChange: (next) => {
+      if (dirError !== null) {
+        const check = validateContextDir(next)
+        setDirError(check.ok ? null : check.reason)
+      }
+    },
+    onCancel: () => {
+      setDirError(null)
+    },
+  })
 
   const dirBusy = saveDir.pending !== undefined || status === 'loading'
   const placeholderBusy = savePlaceholder.pending !== undefined || status === 'loading'
@@ -379,19 +282,6 @@ function SettingsFormBody({ form, t }: {
     saving: saveDir.pending !== undefined,
     failed: saveDir.failed,
   })
-
-  const commitDir = (): void => {
-    if (!canEdit) return
-    const check = validateContextDir(dirDraft)
-    if (!check.ok) {
-      setDirError(check.reason)
-      return
-    }
-    setDirError(null)
-    setDirDraft(check.normalized)
-    if (check.normalized === configuredDir) return
-    void saveDir.commit(check.normalized)
-  }
 
   const dirFeedback = dirError !== null
     ? { id: `${dirId}-status`, text: t(dirErrorKey(dirError)), tone: 'alert' as const }
@@ -419,51 +309,19 @@ function SettingsFormBody({ form, t }: {
         control={(
           <div className={KNOBS_INPUT_GROUP_CLASS}>
             <Input
-              ref={dirInputRef}
+              {...dirText.fieldProps}
               id={dirId}
               className="dsh-fbcc-dir-input"
-              value={dirDraft}
               disabled={!canEdit}
               aria-invalid={dirError !== null ? 'true' : undefined}
               aria-describedby={`${dirId}-help${dirFeedback !== undefined ? ` ${dirId}-status` : ''}`}
-              onFocus={() => { setDirFocused(true) }}
-              onBlur={() => {
-                const skip = skipDirBlurRef.current
-                skipDirBlurRef.current = false
-                setDirFocused(false)
-                if (!skip) commitDir()
-              }}
-              onChange={(event) => {
-                const next = event.currentTarget.value
-                setDirDraft(next)
-                if (dirError !== null) {
-                  const check = validateContextDir(next)
-                  setDirError(check.ok ? null : check.reason)
-                }
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  commitDir()
-                } else if (event.key === 'Escape') {
-                  skipDirBlurRef.current = true
-                  setDirDraft(configuredDir)
-                  setDirError(null)
-                  event.currentTarget.blur()
-                }
-              }}
             />
             <ResetButton
               ariaLabel={t('resetDir')}
               tooltip={t('reset')}
-              disabled={!canEdit || (!dirOverridden && dirDraft === DEFAULT_CONFIG.contextDir && dirError === null)}
+              disabled={!canEdit || (!dirOverridden && dirText.draft === DEFAULT_CONFIG.contextDir && dirError === null)}
               onReset={() => {
-                setDirError(null)
-                setDirDraft(DEFAULT_CONFIG.contextDir)
-                if (dirFocused) {
-                  skipDirBlurRef.current = true
-                  dirInputRef.current?.blur()
-                }
+                dirText.reset()
                 if (dirOverridden) void saveDir.commit(null)
               }}
             />

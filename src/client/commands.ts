@@ -13,11 +13,12 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { CommandUiContract, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { CommandClaim, InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { normalizeTemplateConfig, resolveOpeningText, type TemplateConfig } from '@miorin/file-based-context-continuation/core'
 import { CONTINUE_COMMAND_NAME, ENTRY_ID } from '../lib/dsh.js'
 import {
   isMatchedTarget,
   postContextRecordsRoute,
+  readActiveLocale,
+  type ActiveLocaleReader,
   type createContinueFromContextAction,
 } from './continue.js'
 import { ContextContinueIcon } from './icon.js'
@@ -32,20 +33,18 @@ interface RecordRow {
   readonly hasPlaceholder: boolean
 }
 
-/** Live client mirror of the Host configuration. */
+/** Live client mirror of the Host configuration fields needed before click-time verification. */
 export interface ConfigMirrorSnapshot {
   readonly contextDir: string
   readonly placeholderByDefault: boolean
-  readonly opening: TemplateConfig
 }
 
 export interface ContextContinueCommandDeps {
-  readonly locale: Pick<LocaleRuntime, 'bind'>
+  readonly locale: Pick<LocaleRuntime, 'bind'> & ActiveLocaleReader
   readonly sessions: Pick<ISessions, 'subagentAddress' | 'sessionOf' | 'binding'>
   readonly commandUi: Pick<CommandUiContract, 'register' | 'dismiss'>
   readonly inputTriggers: Pick<InputTriggerServiceContract, 'registerSource'>
   readonly effect: Context['effect']
-  readonly getConfig: (sessionId?: SessionId) => ConfigMirrorSnapshot
   readonly continueFromContext: ReturnType<typeof createContinueFromContextAction>
   readonly fetchImpl?: typeof fetch
 }
@@ -100,22 +99,15 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
 
   async function handoffAndContinue(sessionId: SessionId, task: string, signal?: AbortSignal): Promise<void> {
     if (!isAvailableSession(sessionId)) throw new Error(t('commandUnavailable'))
-    const data = await post({ action: 'handoff', sessionId, task }, signal)
+    const locale = readActiveLocale(deps.locale)
+    const data = await post({ action: 'handoff', sessionId, task, ...(locale !== undefined ? { locale } : {}) }, signal)
     if (data.ok !== true) {
       if (data.reason === 'not-found') throw new Error(t('commandNotFound', { task }))
       throw new Error(t('commandLoadFailed'))
     }
     const targets = Array.isArray(data.targets) ? data.targets.filter(isMatchedTarget) : []
     if (targets.length === 0) throw new Error(t('commandEmptyTargets'))
-    const cfg = deps.getConfig(sessionId)
-    const opening = Object.hasOwn(data, 'workspaceOpening')
-      ? normalizeTemplateConfig(data.workspaceOpening)
-      : cfg.opening
-    const openingText = resolveOpeningText({
-      contextDir: typeof data.contextDir === 'string' ? data.contextDir : cfg.contextDir,
-      opening,
-      localizedDefaultOpening: t('defaultOpening'),
-    })
+    const openingText = typeof data.openingText === 'string' ? data.openingText : ''
     const ok = await deps.continueFromContext({
       sourceSessionId: sessionId,
       targets,

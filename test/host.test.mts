@@ -323,7 +323,7 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     const created = await tool.execute({ action: 'create', slug: 'stub', date: '2026-12-25' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(created.placeholderPath, 'ws-records/2026-12-25-stub/.deadbeef')
 
-    // Route handoff includes workspaceOpening; workspace-config-get/set validates strictly and emits system-prompt/change.
+    // Route handoff settles openingText directly (without workspaceOpening); workspace-config-get/set validates strictly and emits system-prompt/change.
     const route = host.routes.find(item => item.path === RECORDS_API_PATH)!
     const post = async (body: unknown) => {
       const res = await route.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
@@ -331,9 +331,29 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
       }))
       return { status: res.status, json: await res.json() as Record<string, unknown> }
     }
-    const handoff = await post({ action: 'handoff', sessionId: 'session-1', task: 'demo' })
+    const handoff = await post({ action: 'handoff', sessionId: 'session-1', task: 'demo', locale: 'en' })
     assert.equal(handoff.status, 200)
-    assert.deepEqual(handoff.json.workspaceOpening, { mode: 'custom', template: 'Pick up {{dir}}/' })
+    assert.equal(handoff.json.openingText, 'Pick up ws-records/')
+    assert.equal('workspaceOpening' in handoff.json, false)
+
+    // Built-in opening follows the client-supplied locale on handoff requests.
+    mkdirSync(join(wsPlain, 'tasks', '2026-12-25-plain'), { recursive: true })
+    writeFileSync(join(wsPlain, 'tasks', '2026-12-25-plain', 'README.md'), '# Plain\n', 'utf8')
+    const plainHost = createMockHost({ sessionCwd: wsPlain, sandboxMode: 'workspace-write' })
+    apply(plainHost.ctx, { contextDir: 'tasks', placeholderByDefault: false })
+    const plainRoute = plainHost.routes.find(item => item.path === RECORDS_API_PATH)!
+    const postPlain = async (body: unknown) => {
+      const res = await plainRoute.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }))
+      return { status: res.status, json: await res.json() as Record<string, unknown> }
+    }
+    const zhHandoff = await postPlain({ action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'zh' })
+    const enHandoff = await postPlain({ action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'en' })
+    assert.equal(zhHandoff.status, 200)
+    assert.equal(enHandoff.status, 200)
+    assert.ok(String(zhHandoff.json.openingText).includes('先阅读上述上下文记录'))
+    assert.ok(String(enHandoff.json.openingText).includes('Read the referenced context above'))
 
     const getA = await post({ action: 'workspace-config-get', workspaceId: 'ws-a' })
     assert.equal(getA.status, 200)

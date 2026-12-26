@@ -163,6 +163,7 @@ function createMockClient(opts: {
     locale: opts.commandApp?.locale ?? {
       register: (ns: string, table: Record<string, Record<string, string>>) => (dicts.set(ns, table), () => { dicts.delete(ns) }),
       bind: (ns: string) => t(ns),
+      getLocale: () => ({ active: activeLocale }),
       getSnapshot: () => ({ active: activeLocale }),
     },
     slots: {
@@ -245,6 +246,7 @@ test('reply action restricts to root local sessions, host-verifies bare dirs int
       ok: true,
       action: 'handoff',
       contextDir: 'tasks',
+      openingText: body.locale === 'zh' ? DEFAULT_OPENINGS.zh : DEFAULT_OPENINGS.en,
       targets: paths.map((p) => {
         const isDir = !p.endsWith('.md')
         const normalized = isDir && !p.endsWith('/') ? `${p}/` : p
@@ -302,6 +304,7 @@ test('reply action restricts to root local sessions, host-verifies bare dirs int
       action: 'handoff',
       sessionId: 's-source',
       paths: ['/repo/tasks/2026-12-24-demo/README.md', '/repo/tasks/my demo'],
+      locale: 'zh',
     })
     assert.deepEqual(plain(client.createdSessions), [{ workspaceId: 'ws-1', agentPreset: 'coder' }, { workspaceId: 'ws-1' }])
     assert.deepEqual(plain(client.addedRefs), [
@@ -414,7 +417,10 @@ test('/context-continue restricts to root local sessions, searches in zh/en, pic
     const hit = records.find(r => r.name === body.task || r.name.endsWith(`-${String(body.task)}`))
     if (!hit) return Response.json({ ok: false, reason: 'not-found', message: 'Not found' }, { status: 404 })
     return Response.json({
-      ok: true, action: 'handoff', contextDir: 'notes',
+      ok: true,
+      action: 'handoff',
+      contextDir: 'notes',
+      openingText: body.locale === 'zh' ? DEFAULT_OPENINGS.zh : DEFAULT_OPENINGS.en,
       targets: [{ kind: 'directory', path: `/repo/notes/${hit.name}/`, subpath: `${hit.name}/`, label: `${hit.name}/`, mention: `@/repo/notes/${hit.name}/` }],
     })
   }
@@ -483,7 +489,10 @@ test('workspace context menu toggles .dsh/context-continuation.json flags, reset
       return Response.json({ ok: true, action: 'workspace-config-set', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
     }
     return Response.json({
-      ok: true, action: 'handoff', contextDir: 'notes', workspaceOpening: wsConfig.opening,
+      ok: true,
+      action: 'handoff',
+      contextDir: 'notes',
+      openingText: 'Workspace notes/',
       targets: [{ kind: 'file', path: '/repo/notes/2026-12-25-a/README.md', subpath: '2026-12-25-a/README.md', label: 'README.md', mention: '@/repo/notes/2026-12-25-a/README.md' }],
     })
   }

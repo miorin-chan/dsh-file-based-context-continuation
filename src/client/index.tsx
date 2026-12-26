@@ -35,11 +35,8 @@ import {
   extractAssistantMarkdown,
   extractContextTargets,
   normalizeContextDir,
-  normalizeTemplateConfig,
-  resolveOpeningText,
   type ContextContinuationConfig,
   type MatchedContextTarget,
-  type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
 import { createContinueFromContextAction, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
@@ -55,12 +52,6 @@ const CONFIG_SLOT = 'plugins.bundle.config'
 const DEFAULT_MIRROR: ConfigMirrorSnapshot = {
   contextDir: DEFAULT_CONFIG.contextDir,
   placeholderByDefault: DEFAULT_CONFIG.placeholderByDefault,
-  opening: DEFAULT_CONFIG.opening,
-}
-
-function sameTemplateConfig(a: TemplateConfig, b: TemplateConfig): boolean {
-  if (a.mode !== b.mode) return false
-  return a.mode !== 'custom' || (b.mode === 'custom' && a.template === b.template)
 }
 
 function mirrorFromForm(form: ConfigForm<ContextContinuationConfig> | undefined): ConfigMirrorSnapshot {
@@ -69,7 +60,6 @@ function mirrorFromForm(form: ConfigForm<ContextContinuationConfig> | undefined)
   return {
     contextDir: normalizeContextDir(snap.value?.contextDir),
     placeholderByDefault: snap.value?.placeholderByDefault === true,
-    opening: normalizeTemplateConfig(snap.value?.opening),
   }
 }
 
@@ -156,14 +146,12 @@ type ActionProps = PropsRuntime<typeof ASSISTANT_ACTIONS_SLOT> & PropsLocale<typ
 function ContinueButton({
   sessionId,
   targets,
-  config,
   canArchive,
   continueFromContext,
   t,
 }: {
   readonly sessionId: SessionId
   readonly targets: readonly MatchedContextTarget[]
-  readonly config: ConfigMirrorSnapshot
   readonly canArchive: boolean
   readonly continueFromContext: ActionInjected['continueFromContext']
   readonly t: ActionProps['t']
@@ -198,17 +186,10 @@ function ContinueButton({
         onClick={async (event) => {
           if (busy) return
           setBusy(true)
-          const openingText = resolveOpeningText({
-            contextDir: config.contextDir,
-            opening: config.opening,
-            localizedDefaultOpening: t('defaultOpening'),
-          })
           try {
             await continueFromContext({
               sourceSessionId: sessionId,
               targets,
-              openingText,
-              localizedDefaultOpening: t('defaultOpening'),
               archiveSource: shouldArchiveOnClick(event, canArchive),
               resolveViaHost: true,
               continueFailedText: t('continueFailed'),
@@ -282,7 +263,6 @@ function ContextContinueAction(props: ActionProps): ReactNode {
     <ContinueButton
       sessionId={sessionId}
       targets={targets}
-      config={config}
       canArchive={canArchive}
       continueFromContext={continueFromContext}
       t={t}
@@ -339,7 +319,6 @@ export function apply(ctx: Context): void {
     if (
       next.contextDir === currentConfig.contextDir
       && next.placeholderByDefault === currentConfig.placeholderByDefault
-      && sameTemplateConfig(next.opening, currentConfig.opening)
     ) return
     currentConfig = next
     notifyConfig()
@@ -362,7 +341,6 @@ export function apply(ctx: Context): void {
       const merged: ConfigMirrorSnapshot = {
         contextDir: wsCfg.contextDir ?? currentConfig.contextDir,
         placeholderByDefault: wsCfg.placeholderByDefault ?? currentConfig.placeholderByDefault,
-        opening: wsCfg.opening ?? currentConfig.opening,
       }
       mergedConfigCache.set(workspaceId, merged)
       return merged
@@ -408,11 +386,6 @@ export function apply(ctx: Context): void {
       commandUi: scope.commandUi,
       inputTriggers: scope.inputTriggers,
       effect: scope.effect.bind(scope),
-      getConfig: (sessionId) => {
-        if (sessionId === undefined) return configStore.getSnapshot()
-        const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
-        return configStore.getForWorkspace(workspace?.workspaceId)
-      },
       continueFromContext,
     })
   })
