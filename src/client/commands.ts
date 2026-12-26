@@ -25,20 +25,12 @@ import { ContextContinueIcon } from './icon.js'
 import { namespace } from './locales.js'
 
 const COMMAND_TOKEN = `/${CONTINUE_COMMAND_NAME}`
-const PICKER_ARCHIVED_LIMIT = 20
 
 interface RecordRow {
   readonly name: string
   readonly title: string
-  readonly state?: 'active' | 'archived'
   readonly files: readonly string[]
   readonly hasPlaceholder: boolean
-}
-
-/** Live client mirror of the Host configuration fields needed before click-time verification. */
-export interface ConfigMirrorSnapshot {
-  readonly contextDir: string
-  readonly placeholderByDefault: boolean
 }
 
 export interface ContextContinueCommandDeps {
@@ -80,19 +72,14 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
   }
 
   async function loadOptions(sessionId: SessionId, signal: AbortSignal): Promise<readonly SelectOption[]> {
-    const data = await post({ action: 'list', sessionId, scope: 'all', limit: PICKER_ARCHIVED_LIMIT }, signal)
+    const data = await post({ action: 'list', sessionId }, signal)
     if (data.ok !== true || !Array.isArray(data.records)) {
       throw new Error(t('commandLoadFailed'))
     }
-    const rows = [...data.records.filter(isRecordRow)].sort((a, b) => {
-      const aArchived = a.state === 'archived' ? 1 : 0
-      const bArchived = b.state === 'archived' ? 1 : 0
-      return aArchived !== bArchived ? aArchived - bArchived : b.name.localeCompare(a.name)
-    })
+    const rows = [...data.records.filter(isRecordRow)].sort((a, b) => b.name.localeCompare(a.name))
     return rows.map((record) => {
       const detailParts = [
         record.name,
-        record.state === 'archived' ? t('recordArchivedTag') : undefined,
         t('recordFilesCount', { n: record.files.length }),
         record.hasPlaceholder ? t('recordPlaceholderTag') : undefined,
       ].filter((part): part is string => part !== undefined && part !== '')

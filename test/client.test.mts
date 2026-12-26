@@ -417,7 +417,13 @@ test('/context-continue restricts to root local sessions, searches in zh/en, pic
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     if (body.action === 'list') {
       lastListBody = body
-      return Response.json({ ok: true, action: 'list', contextDir: 'notes', archiveDir: 'archive/notes', scope: body.scope ?? 'active', records })
+      const scope = body.scope ?? 'active'
+      const filtered = scope === 'active'
+        ? records.filter(r => r.state !== 'archived')
+        : scope === 'archived'
+          ? records.filter(r => r.state === 'archived')
+          : records
+      return Response.json({ ok: true, action: 'list', contextDir: 'notes', archiveDir: 'archive/notes', scope, records: filtered })
     }
     const hit = records.find(r => r.name === body.task || r.name.endsWith(`-${String(body.task)}`))
     if (!hit) return Response.json({ ok: false, reason: 'not-found', message: 'Not found' }, { status: 404 })
@@ -455,11 +461,9 @@ test('/context-continue restricts to root local sessions, searches in zh/en, pic
     await app.flush()
     await new Promise(r => setTimeout(r, 10))
     const state = app.popupState()
-    assert.equal(lastListBody?.scope, 'all')
-    assert.equal(lastListBody?.limit, 20)
-    assert.deepEqual(plain(state.options.map(o => o.id)), ['2026-12-24-auth', '2026-11-18-older', '2026-12-25-legacy'])
+    assert.deepEqual(plain(lastListBody), { action: 'list', sessionId: 'session-1' })
+    assert.deepEqual(plain(state.options.map(o => o.id)), ['2026-12-24-auth', '2026-11-18-older'])
     assert.ok(state.options[0]!.detail?.includes('placeholder'))
-    assert.ok(state.options[2]!.detail?.includes('archived'))
 
     await app.popup.select(0)
     await new Promise(r => setTimeout(r, 10))

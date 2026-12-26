@@ -40,11 +40,11 @@ import {
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
 import { createContinueFromContextAction, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
-import { registerContextContinueCommand, type ConfigMirrorSnapshot } from './commands.js'
+import { registerContextContinueCommand } from './commands.js'
 import { ContextContinueIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
 import { ContextContinuationSettings } from './settings.js'
-import { createWorkspaceConfigClient, registerWorkspaceContextMenu } from './workspace-menu.js'
+import { createWorkspaceConfigClient, registerWorkspaceContextMenu, type ConfigMirrorSnapshot } from './workspace-menu.js'
 
 const ASSISTANT_ACTIONS_SLOT = 'conversation.chat.assistant-actions'
 const CONFIG_SLOT = 'plugins.bundle.config'

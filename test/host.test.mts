@@ -252,6 +252,9 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     const rejectedOverride = await tool.execute({ action: 'list', contextDir: 'other' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(rejectedOverride.ok, false)
     assert.equal(rejectedOverride.reason, 'invalid-arguments')
+    const rejectedCrossAction = await tool.execute({ action: 'list', dropScratch: true }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(rejectedCrossAction.ok, false)
+    assert.equal(rejectedCrossAction.reason, 'invalid-arguments')
     const archived = await tool.execute({ action: 'archive', task: 'demo' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(archived.ok, true)
     const archivedList = await tool.execute({ action: 'list', scope: 'archived' }, makeExec(host.agent)) as { ok: boolean; records: { name: string; state: string }[] }
@@ -264,11 +267,12 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     writeFileSync(join(root, 'archive', 'records', '2026', '2026-12-25-newer', 'README.md'), '# Newer\n', 'utf8')
     const routeLimited = await post(route, { action: 'list', sessionId: 'session-1', scope: 'archived', limit: 1 })
     assert.equal(routeLimited.status, 200)
+    assert.equal(routeLimited.json.truncatedArchived, 1)
     assert.deepEqual((routeLimited.json.records as { name: string }[]).map(r => r.name), ['2026-12-25-newer'])
 
     const taskHandoff = await post(route, { action: 'handoff', sessionId: 'session-1', task: 'demo', locale: 'en' })
-    assert.equal(taskHandoff.json.archived, true)
-    assert.ok(String(taskHandoff.json.openingText).includes('read-only background') && String(taskHandoff.json.openingText).includes('records/'))
+    assert.equal('archived' in taskHandoff.json, false)
+    assert.ok(String(taskHandoff.json.openingText).includes('Read the referenced context above'))
     assert.deepEqual(taskHandoff.json.targets, [{
       kind: 'directory', path: `${root}/archive/records/2026/2026-12-24-demo/`, subpath: '2026/2026-12-24-demo/',
       label: '2026-12-24-demo/', mention: `@${root}/archive/records/2026/2026-12-24-demo/`,

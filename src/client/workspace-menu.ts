@@ -20,10 +20,15 @@ import {
   type WorkspaceContextPatch,
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
-import type { ConfigMirrorSnapshot } from './commands.js'
 import { postContextRecordsRoute } from './continue.js'
 import { ContextContinueIcon } from './icon.js'
 import { namespace } from './locales.js'
+
+/** Live client mirror of the Host configuration fields needed before click-time verification. */
+export interface ConfigMirrorSnapshot {
+  readonly contextDir: string
+  readonly placeholderByDefault: boolean
+}
 
 const MENU_ORDER = 260
 const ICON_KEY = `${ENTRY_ID}.menu`
