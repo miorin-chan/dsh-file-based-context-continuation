@@ -19,7 +19,8 @@ in [`@miorin/file-based-context-continuation`](../../packages/file-based-context
   and remote hosts excluded).
 - **Trailing-cluster link matching & click-time Host verification**:
   Scans the final contiguous citation cluster (ignoring incidental earlier mentions,
-  while bridging single-line transition labels or section subheadings inside the citation block)
+  while bridging short colon lead-ins, short strong labels without sentence-ending punctuation,
+  or `###` and deeper subsection headings inside an enclosing `##` citation section)
   while keeping button visibility zero-RPC; clicking verifies targets via the owner route (`wd.ensure` + `statSync`),
   upgrading directory links missing a trailing `/` to `folder` chips.
 - **Typed live configuration**: `prompt` and `opening` persist
@@ -28,9 +29,11 @@ in Schemastery volatile `Config` (no string-equality guessing against built-in d
 - **One-click reply continuation & `/context-continue` command**: Click the **Continue from context** button
   on a reply or run `/context-continue` (picker or `/context-continue <record-or-slug>`)
   to create a new session in the same workspace, insert deduplicated `@file` / `@folder/` references
-  in first-seen order (record handoff lists and accepts both active and formal archived records,
-  active first and excluding `deadbeef/` discards, prefilling the record directory path),
-  append the opening prompt, and focus the composer without sending.
+  in first-seen order (the `/context-continue` picker loads active records plus the 20
+  most recent formal archived records, active first and excluding `deadbeef/` discards;
+  direct `/context-continue <record-or-slug>` still resolves any historical formal archive
+  and prefills a read-only opening prompt in built-in mode), append the opening prompt,
+  and focus the composer without sending.
 - **Optional archive gesture**: Hold `⌥` / `Alt` while clicking the reply button to archive the source session
   after switching.
 

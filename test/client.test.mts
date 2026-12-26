@@ -456,6 +456,7 @@ test('/context-continue restricts to root local sessions, searches in zh/en, pic
     await new Promise(r => setTimeout(r, 10))
     const state = app.popupState()
     assert.equal(lastListBody?.scope, 'all')
+    assert.equal(lastListBody?.limit, 20)
     assert.deepEqual(plain(state.options.map(o => o.id)), ['2026-12-24-auth', '2026-11-18-older', '2026-12-25-legacy'])
     assert.ok(state.options[0]!.detail?.includes('placeholder'))
     assert.ok(state.options[2]!.detail?.includes('archived'))

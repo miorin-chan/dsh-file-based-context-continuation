@@ -156,6 +156,7 @@ export function registerContextRecordsRoute(
         const parsed = parseContextRecordsArgs({
           action: 'list',
           ...(body.scope !== undefined ? { scope: body.scope } : {}),
+          ...(body.limit !== undefined ? { limit: body.limit } : {}),
         })
         if (!parsed.ok) {
           return json({ ok: false, reason: 'invalid', message: parsed.message }, 400)
@@ -216,7 +217,7 @@ export function registerContextRecordsRoute(
       })
       try {
         if (action === 'list') {
-          return json(await service.executeRecordsAsync(parsedList!, undefined, { signal: request.signal }))
+          return json(await service.executeRecords(parsedList!, undefined, { signal: request.signal }))
         }
         return json(service.prepareHandoff(parsedHandoff!))
       } catch (error) {

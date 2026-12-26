@@ -25,6 +25,7 @@ import { ContextContinueIcon } from './icon.js'
 import { namespace } from './locales.js'
 
 const COMMAND_TOKEN = `/${CONTINUE_COMMAND_NAME}`
+const PICKER_ARCHIVED_LIMIT = 20
 
 interface RecordRow {
   readonly name: string
@@ -79,7 +80,7 @@ export function registerContextContinueCommand(deps: ContextContinueCommandDeps)
   }
 
   async function loadOptions(sessionId: SessionId, signal: AbortSignal): Promise<readonly SelectOption[]> {
-    const data = await post({ action: 'list', sessionId, scope: 'all' }, signal)
+    const data = await post({ action: 'list', sessionId, scope: 'all', limit: PICKER_ARCHIVED_LIMIT }, signal)
     if (data.ok !== true || !Array.isArray(data.records)) {
       throw new Error(t('commandLoadFailed'))
     }

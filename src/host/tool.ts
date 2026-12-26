@@ -227,7 +227,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
           rootDir,
           ...globalConfig,
           surface: 'tool',
-        }).executeRecordsAsync(args, undefined, { signal: exec.signal })
+        }).executeRecords(args, undefined, { signal: exec.signal })
       } catch (error) {
         if (exec.signal.aborted) throw error
         const domainError = toContextContinuationError(error)
