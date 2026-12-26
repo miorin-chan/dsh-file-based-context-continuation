@@ -245,15 +245,27 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     }
 
     const listRes = await post(route, { action: 'list', sessionId: 'session-1' })
-    assert.ok(listRes.status === 200 && (listRes.json.records as unknown[]).length === 1 && host.getEnsureCalls() === 1)
+    assert.ok(listRes.status === 200 && (listRes.json.records as unknown[]).length === 1 && listRes.json.archiveDir === 'archive/records' && host.getEnsureCalls() === 1)
+
+    // Archive via tool (async path), then list scope=all and handoff archived record via route.
+    const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
+    const archived = await tool.execute({ action: 'archive', task: 'demo' }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(archived.ok, true)
+    const archivedList = await tool.execute({ action: 'list', scope: 'archived' }, makeExec(host.agent)) as { ok: boolean; records: { name: string; state: string }[] }
+    assert.deepEqual(archivedList.records.map(r => [r.name, r.state]), [['2026-12-24-demo', 'archived']])
+    const routeAll = await post(route, { action: 'list', sessionId: 'session-1', scope: 'all' })
+    assert.ok(routeAll.status === 200 && (routeAll.json.records as { state: string }[])[0]?.state === 'archived')
+    assert.equal((await post(route, { action: 'list', sessionId: 'session-1', scope: 'bad' })).status, 400)
 
     const taskHandoff = await post(route, { action: 'handoff', sessionId: 'session-1', task: 'demo' })
     assert.deepEqual(taskHandoff.json.targets, [{
-      kind: 'directory', path: `${root}/records/2026-12-24-demo/`, subpath: '2026-12-24-demo/',
-      label: '2026-12-24-demo/', mention: `@${root}/records/2026-12-24-demo/`,
+      kind: 'directory', path: `${root}/archive/records/2026/2026-12-24-demo/`, subpath: '2026/2026-12-24-demo/',
+      label: '2026-12-24-demo/', mention: `@${root}/archive/records/2026/2026-12-24-demo/`,
     }])
 
     // Bare directory link without trailing '/' is upgraded to a folder target via Host statSync.
+    mkdirSync(join(root, 'records', '2026-12-24-demo'), { recursive: true })
+    writeFileSync(join(root, 'records', '2026-12-24-demo', 'README.md'), '# Demo Record\n', 'utf8')
     const pathsHandoff = await post(route, { action: 'handoff', sessionId: 'session-1', paths: ['records/2026-12-24-demo', 'records/2026-12-24-demo/README.md'] })
     assert.equal(pathsHandoff.status, 200)
     assert.deepEqual((pathsHandoff.json.targets as { kind: string; label: string }[]).map(t => ({ kind: t.kind, label: t.label })), [

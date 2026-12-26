@@ -13,10 +13,12 @@
    同时向根会话暴露 `context_records` 工具（`list` / `create` / `establish` / `archive` / `audit`），
    直接复用共享包的记录生命周期能力并跟随实时 `contextDir` 与会话工作目录。
 2. **尾簇链接匹配、宿主目录核验、一键接续与 `/context-continue` 命令**：
-   客户端默认仅从回复末尾连续的引用块提取 Markdown 文件或目录链接（跳过正文过程里的历史顺带提及），
-   按钮显隐纯前端零 RPC；点击接续时经同源 owner 路由调用 `wd.ensure` 与磁盘 `statSync` 核验（把漏写尾斜杠
-   的目录链接自动升级为带 `/` 的 `folder` 芯片），具体文件插入原生 `file` 芯片、目录插入 `folder` 芯片；
-   `/context-continue` 命令同样仅限本地执行宿主的根会话（含禁止可续聊子智能体）。
+   客户端默认仅从回复末尾连续的引用块提取 Markdown 文件或目录链接（跳过正文过程里的历史顺带提及，
+   仅允许跨越引用块间的单行冒号引导语、独立强调标签或同分区小标题），按钮显隐纯前端零 RPC；
+   点击接续时经同源 owner 路由调用 `wd.ensure` 与磁盘 `statSync` 核验（把漏写尾斜杠的目录链接自动升
+   级为带 `/` 的 `folder` 芯片），具体文件插入原生 `file` 芯片、目录插入 `folder` 芯片；
+   `/context-continue` 命令同样仅限本地执行宿主的根会话（含禁止可续聊子智能体），
+   列表与直输同时支持活跃记录与正式年份归档记录（活跃优先，始终排除 `deadbeef/` 废稿）。
 
 选用 *context continuation* 而非 *context switching* 的完整理由见
 [共享包 `DESIGN.md`](../../packages/file-based-context-continuation/DESIGN.md#命名定案为何采用-context-continuation)。

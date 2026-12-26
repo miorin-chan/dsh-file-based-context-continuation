@@ -223,11 +223,11 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       }
 
       try {
-        return createContextContinuationService({
+        return await createContextContinuationService({
           rootDir,
           ...globalConfig,
           surface: 'tool',
-        }).executeRecords(args)
+        }).executeRecordsAsync(args, undefined, { signal: exec.signal })
       } catch (error) {
         if (exec.signal.aborted) throw error
         const domainError = toContextContinuationError(error)

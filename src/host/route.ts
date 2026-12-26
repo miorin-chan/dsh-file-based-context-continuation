@@ -20,11 +20,13 @@ import {
 import {
   createContextContinuationService,
   httpStatusForContextErrorCode,
+  parseContextRecordsArgs,
   parseHandoffArgs,
   readWorkspaceContextConfig,
   resolveEffectiveContextConfig,
   toContextContinuationError,
   writeWorkspaceContextConfig,
+  type ParsedContextRecordsArgs,
   type ParsedHandoffArgs,
 } from '@miorin/file-based-context-continuation/node'
 import { ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
@@ -149,6 +151,18 @@ export function registerContextRecordsRoute(
         return json({ ok: false, reason: 'invalid', message: 'action must be "list", "handoff", "workspace-config-get", or "workspace-config-set".' }, 400)
       }
 
+      let parsedList: ParsedContextRecordsArgs | undefined
+      if (action === 'list') {
+        const parsed = parseContextRecordsArgs({
+          action: 'list',
+          ...(body.scope !== undefined ? { scope: body.scope } : {}),
+        })
+        if (!parsed.ok) {
+          return json({ ok: false, reason: 'invalid', message: parsed.message }, 400)
+        }
+        parsedList = parsed.value
+      }
+
       let parsedHandoff: ParsedHandoffArgs | undefined
       if (action === 'handoff') {
         const parsed = parseHandoffArgs(body, { allowedSources: ['task', 'paths'] })
@@ -202,7 +216,7 @@ export function registerContextRecordsRoute(
       })
       try {
         if (action === 'list') {
-          return json(service.executeRecords({ action: 'list' }))
+          return json(await service.executeRecordsAsync(parsedList!, undefined, { signal: request.signal }))
         }
         return json(service.prepareHandoff(parsedHandoff!))
       } catch (error) {

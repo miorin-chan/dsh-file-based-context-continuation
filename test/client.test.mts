@@ -407,21 +407,28 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
 
 test('/context-continue restricts to root local sessions, searches in zh/en, picks folder chip, and handles direct arguments', async () => {
   const records = [
-    { name: '2026-11-18-older', title: '更早记录', files: ['README.md'], hasPlaceholder: false },
-    { name: '2026-12-24-auth', title: '登录流程排查', files: ['README.md', 'plan.md'], hasPlaceholder: true },
+    { name: '2026-11-18-older', title: '更早记录', state: 'active', files: ['README.md'], hasPlaceholder: false },
+    { name: '2026-12-24-auth', title: '登录流程排查', state: 'active', files: ['README.md', 'plan.md'], hasPlaceholder: true },
+    { name: '2026-12-25-legacy', title: '旧归档记录', state: 'archived', files: ['README.md'], hasPlaceholder: false },
   ]
+  let lastListBody: Record<string, unknown> | undefined
   const fetchImpl: typeof fetch = async (input, init) => {
     assert.equal(String(input), RECORDS_API_PATH)
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-    if (body.action === 'list') return Response.json({ ok: true, action: 'list', contextDir: 'notes', records })
+    if (body.action === 'list') {
+      lastListBody = body
+      return Response.json({ ok: true, action: 'list', contextDir: 'notes', archiveDir: 'archive/notes', scope: body.scope ?? 'active', records })
+    }
     const hit = records.find(r => r.name === body.task || r.name.endsWith(`-${String(body.task)}`))
     if (!hit) return Response.json({ ok: false, reason: 'not-found', message: 'Not found' }, { status: 404 })
+    const targetPath = hit.state === 'archived' ? `/repo/archive/notes/2026/${hit.name}/` : `/repo/notes/${hit.name}/`
+    const subpath = hit.state === 'archived' ? `2026/${hit.name}/` : `${hit.name}/`
     return Response.json({
       ok: true,
       action: 'handoff',
       contextDir: 'notes',
       openingText: body.locale === 'zh' ? DEFAULT_OPENINGS.zh : DEFAULT_OPENINGS.en,
-      targets: [{ kind: 'directory', path: `/repo/notes/${hit.name}/`, subpath: `${hit.name}/`, label: `${hit.name}/`, mention: `@/repo/notes/${hit.name}/` }],
+      targets: [{ kind: 'directory', path: targetPath, subpath, label: `${hit.name}/`, mention: `@${targetPath}` }],
     })
   }
   const app = createCommandTest({ resolveFrom: resolve(import.meta.dirname, '..'), locale: 'zh' })
@@ -448,8 +455,10 @@ test('/context-continue restricts to root local sessions, searches in zh/en, pic
     await app.flush()
     await new Promise(r => setTimeout(r, 10))
     const state = app.popupState()
-    assert.deepEqual(plain(state.options.map(o => o.id)), ['2026-12-24-auth', '2026-11-18-older'])
+    assert.equal(lastListBody?.scope, 'all')
+    assert.deepEqual(plain(state.options.map(o => o.id)), ['2026-12-24-auth', '2026-11-18-older', '2026-12-25-legacy'])
     assert.ok(state.options[0]!.detail?.includes('placeholder'))
+    assert.ok(state.options[2]!.detail?.includes('archived'))
 
     await app.popup.select(0)
     await new Promise(r => setTimeout(r, 10))
@@ -466,6 +475,12 @@ test('/context-continue restricts to root local sessions, searches in zh/en, pic
     assert.equal(client.createdSessions.length, 1)
     assert.equal((await claimed.claim.submit('auth', app.actx, [])).kind, 'success')
     assert.equal(client.createdSessions.length, 2)
+    assert.equal((await claimed.claim.submit('legacy', app.actx, [])).kind, 'success')
+    assert.equal(client.createdSessions.length, 3)
+    assert.deepEqual(
+      plain(client.addedRefs.at(-1)),
+      { source: 'reference', ref: '@/repo/archive/notes/2026/2026-12-25-legacy/', label: '2026-12-25-legacy/', appearance: 'folder', clipboardText: '@/repo/archive/notes/2026/2026-12-25-legacy/' },
+    )
   } finally {
     client.dispose()
     app.dispose()
