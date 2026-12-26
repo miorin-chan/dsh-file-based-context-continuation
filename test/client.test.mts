@@ -1,20 +1,21 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test, { after } from 'node:test'
-import vm from 'node:vm'
-import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import * as jsxRuntime from 'react/jsx-runtime'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { DEFAULT_CONFIG, DEFAULT_OPENINGS, type ContextContinuationConfig } from '@miorin/file-based-context-continuation/core'
+import {
+  createTestConfigForm,
+  createTestContext,
+  installDomEnvironment,
+  loadClientBundle,
+} from '@miorin/dsh-plugin-test-kit'
 import { CONTINUE_COMMAND_NAME, RECORDS_API_PATH } from '../lib/dsh.js'
 import { createCommandTest } from './command-test.mts'
-
-const CLIENT_JS = readFileSync(resolve(import.meta.dirname, '..', 'client.js'), 'utf8')
 
 type NarrowSummary = Pick<SessionSummary, 'id' | 'cwd' | 'projectionValues'>
 type NarrowWorkspace = Pick<WorkspaceView, 'workspaceId' | 'path' | 'sessionIds'>
@@ -23,39 +24,21 @@ void (undefined as unknown as _Check)
 
 const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v))
 
-function setupDom() {
-  const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
-    url: 'http://localhost/', pretendToBeVisual: true,
-  })
-  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-  const prev = {
-    window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement,
-    Element: globalThis.Element, Event: globalThis.Event, MouseEvent: globalThis.MouseEvent,
-    KeyboardEvent: globalThis.KeyboardEvent,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT,
-  }
-  Object.assign(globalThis, {
-    window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
-    Element: dom.window.Element, Event: dom.window.Event, MouseEvent: dom.window.MouseEvent,
-    KeyboardEvent: dom.window.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true,
-  })
-  Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true })
-  return () => {
-    Object.assign(globalThis, prev)
-    if (prevNav !== undefined) Object.defineProperty(globalThis, 'navigator', prevNav)
-    else delete (globalThis as { navigator?: unknown }).navigator
-    dom.window.close()
-  }
-}
-
 // Install JSDOM globals before importing react-dom/client so React detects modern input events.
-const restoreDom = setupDom()
+const dom = installDomEnvironment({
+  fromUrl: import.meta.url,
+  html: '<!doctype html><html><head></head><body><div id="root"></div></body></html>',
+  url: 'http://localhost/',
+})
 const { createRoot } = await import('react-dom/client')
 type Root = ReturnType<typeof createRoot>
-after(restoreDom)
+after(() => { dom.restore() })
+
+const CLIENT_BUNDLE_URL = new URL('../client.js', import.meta.url)
 
 function loadClientModule(fetchImpl: typeof fetch = fetch) {
-  let loaded: { id: string; factory: (req: (id: string) => unknown) => { apply: (ctx: Context) => void } } | undefined
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = fetchImpl
   const icon = (name: string) => () => React.createElement('svg', { 'data-icon': name })
   const primitives = {
     Tooltip: ({ label, children }: { label: string; children: React.ReactElement }) =>
@@ -75,48 +58,37 @@ function loadClientModule(fetchImpl: typeof fetch = fetch) {
     IconNewChatOutlineMedium: icon('new-chat'),
     IconRefreshOutlineRegular: icon('refresh'),
   }
-  vm.runInNewContext(CLIENT_JS, {
-    window: { __ModuleLoader__: { load: (e: typeof loaded) => { loaded = e } } },
-    document: globalThis.document, navigator: globalThis.navigator, fetch: fetchImpl,
-    AbortController, AbortSignal, Response, Request, URL, console, setTimeout, clearTimeout,
+  const loaded = loadClientBundle(CLIENT_BUNDLE_URL, {
+    expectedId: '@miorin/dsh-file-based-context-continuation',
+    react: React,
+    jsxRuntime,
+    primitives,
   })
-  assert.ok(loaded && loaded.id === '@miorin/dsh-file-based-context-continuation')
-  return loaded.factory((id) => {
-    if (id === 'react') return React
-    if (id === 'react/jsx-runtime') return jsxRuntime
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitives
-    throw new Error(`Unexpected runtime require: ${id}`)
-  })
+  return {
+    apply: (ctx: Context) => {
+      globalThis.fetch = fetchImpl
+      loaded.plugin.apply(ctx)
+    },
+    restoreFetch: () => { globalThis.fetch = prevFetch },
+  }
 }
 
 function createFakeForm() {
-  let snapshot: ConfigFormSnapshot<ContextContinuationConfig> = {
-    status: 'ready', value: { ...DEFAULT_CONFIG }, base: { ...DEFAULT_CONFIG }, user: {}, revision: 1, writable: true,
-  }
-  const listeners = new Set<() => void>()
+  const form = createTestConfigForm<ContextContinuationConfig>({ ...DEFAULT_CONFIG }, {
+    base: { ...DEFAULT_CONFIG },
+  })
   const calls: { kind: 'set' | 'unset'; field: string; value?: unknown }[] = []
-  const emit = () => { for (const fn of [...listeners]) fn() }
-  const form: ConfigForm<ContextContinuationConfig> = {
-    getSnapshot: () => snapshot,
-    subscribe: (fn) => (listeners.add(fn), () => { listeners.delete(fn) }),
-    async mutate() { return false },
-    async set(field, value) {
-      calls.push({ kind: 'set', field, value })
-      const user = { ...(snapshot.user as Record<string, unknown>), [field]: value }
-      snapshot = { ...snapshot, value: { ...(snapshot.value ?? DEFAULT_CONFIG), [field]: value }, user, revision: (snapshot.revision ?? 0) + 1 }
-      emit()
-      return true
-    },
-    async unset(field) {
-      calls.push({ kind: 'unset', field })
-      const user = { ...(snapshot.user as Record<string, unknown>) }
-      delete user[field]
-      snapshot = { ...snapshot, value: { ...(snapshot.value ?? DEFAULT_CONFIG), [field]: DEFAULT_CONFIG[field as keyof ContextContinuationConfig] }, user, revision: (snapshot.revision ?? 0) + 1 }
-      emit()
-      return true
-    },
+  const origSet = form.set.bind(form)
+  const origUnset = form.unset.bind(form)
+  form.set = async (field, value) => {
+    calls.push({ kind: 'set', field: String(field), value })
+    return origSet(field, value)
   }
-  return { form, calls }
+  form.unset = async (field) => {
+    calls.push({ kind: 'unset', field: String(field) })
+    return origUnset(field)
+  }
+  return { form: form as unknown as ConfigForm<ContextContinuationConfig>, calls }
 }
 
 function createMockClient(opts: {
@@ -128,11 +100,8 @@ function createMockClient(opts: {
   remoteHost?: unknown
   withContextMenus?: boolean
 }) {
-  let activeLocale = opts.locale ?? 'en'
   let subagentAddr = opts.subagentAddr
   let remoteHost = opts.remoteHost
-  const dicts = new Map<string, Record<string, Record<string, string>>>()
-  const registeredSlots = new Map<string, { options: Record<string, unknown>; Component: React.ComponentType<any> }>()
   const registeredMenus: { id: string; target: string; order: number; resolve: (t: unknown, s: AbortSignal) => Promise<any[]> }[] = []
   const menuNotices: { text: string; success?: boolean }[] = []
   const createdSessions: Record<string, unknown>[] = []
@@ -140,7 +109,6 @@ function createMockClient(opts: {
   const draftInits: unknown[] = []
   const openedSessions: string[] = []
   const archivedSessions: string[] = []
-  const cleanups: (() => void)[] = []
   let focused = 0
   let pendingError = opts.createErrorOnce
 
@@ -155,75 +123,71 @@ function createMockClient(opts: {
     id: 's-source',
     projections: { faceOf: (key: string) => ({ getSnapshot: () => (key === 'workingDirectoryHost' ? remoteHost : null) }) },
   }
-  const t = (ns: string) => (key: string, params?: Record<string, unknown>) =>
-    (dicts.get(ns)?.[activeLocale]?.[key] ?? dicts.get(ns)?.en?.[key] ?? key)
-      .replace(/\{(\w+)\}/g, (_, k: string) => String(params?.[k] ?? ''))
 
-  const ctx = {
-    locale: opts.commandApp?.locale ?? {
-      register: (ns: string, table: Record<string, Record<string, string>>) => (dicts.set(ns, table), () => { dicts.delete(ns) }),
-      bind: (ns: string) => t(ns),
-      getLocale: () => ({ active: activeLocale }),
-      getSnapshot: () => ({ active: activeLocale }),
-    },
-    slots: {
-      inject: (_name: string, fn: () => () => void) => fn(),
-      register: (o: Record<string, unknown>, Component: React.ComponentType<any>) =>
-        (registeredSlots.set(String(o.name), { options: o, Component }), () => { registeredSlots.delete(String(o.name)) }),
-    },
-    ...(opts.form ? { configForms: { get: () => opts.form } } : {}),
-    ...(opts.commandApp ? { commandUi: opts.commandApp.commandUi, inputTriggers: opts.commandApp.inputTriggers } : {}),
-    ...(opts.withContextMenus ? {
-      contextMenus: {
-        register: (entry: typeof registeredMenus[number]) => {
-          registeredMenus.push(entry)
-          return () => { const idx = registeredMenus.indexOf(entry); if (idx !== -1) registeredMenus.splice(idx, 1) }
-        },
-        notify: (text: string, success?: boolean) => { menuNotices.push({ text, success }) },
+  const baseCtx = createTestContext({ activeLocale: opts.locale ?? 'en' })
+  if (opts.commandApp) baseCtx.setService('locale', opts.commandApp.locale)
+  if (opts.form) baseCtx.configForms.register('dsh-file-based-context-continuation', opts.form as any)
+  else baseCtx.removeService('configForms')
+  if (opts.commandApp) {
+    baseCtx.setService('commandUi', opts.commandApp.commandUi)
+    baseCtx.setService('inputTriggers', opts.commandApp.inputTriggers)
+  }
+  if (opts.withContextMenus) {
+    baseCtx.setService('contextMenus', {
+      register: (entry: typeof registeredMenus[number]) => {
+        registeredMenus.push(entry)
+        return () => { const idx = registeredMenus.indexOf(entry); if (idx !== -1) registeredMenus.splice(idx, 1) }
       },
-    } : {}),
-    sessions: {
-      list: { getSnapshot: () => sessionsListState, subscribe: () => () => {} },
-      binding: (id: string) => ({ ctx: { sessionId: id }, session: sharedSession }),
-      sessionOf: () => sharedSession,
-      subagentAddress: () => subagentAddr,
-      async create(args: Record<string, unknown>) {
-        createdSessions.push(args)
-        if (pendingError !== undefined) { const err = pendingError; pendingError = undefined; throw err }
-        return 's-new'
-      },
-      async using<T>(id: string, _opts: unknown, fn: (ref: { binding: { ctx: { sessionId: string } } }) => Promise<T>) {
-        return fn({ binding: { ctx: { sessionId: id } } })
-      },
+      notify: (text: string, success?: boolean) => { menuNotices.push({ text, success }) },
+    })
+  }
+  baseCtx.setService('sessions', {
+    list: { getSnapshot: () => sessionsListState, subscribe: () => () => {} },
+    binding: (id: string) => ({ ctx: { sessionId: id }, session: sharedSession }),
+    sessionOf: () => sharedSession,
+    subagentAddress: () => subagentAddr,
+    async create(args: Record<string, unknown>) {
+      createdSessions.push(args)
+      if (pendingError !== undefined) { const err = pendingError; pendingError = undefined; throw err }
+      return 's-new'
     },
-    workspaces: { list: { getSnapshot: () => workspacesState } },
-    uiWorkspace: {
-      openSession: (id: string) => openedSessions.push(id),
-      async archiveSession(id: string) { archivedSessions.push(id) },
+    async using<T>(id: string, _opts: unknown, fn: (ref: { binding: { ctx: { sessionId: string } } }) => Promise<T>) {
+      return fn({ binding: { ctx: { sessionId: id } } })
     },
-    conversation: {
-      input: {
-        for: () => ({
-          addReferences: (refs: unknown[]) => (addedRefs.push(...refs), true),
-          notify: () => {},
-          focus: () => { focused += 1 },
-        }),
-        requestDraftInitialization: (_b: unknown, o: unknown) => (draftInits.push(o), 'applied'),
-      },
+  })
+  baseCtx.setService('workspaces', { list: { getSnapshot: () => workspacesState } })
+  baseCtx.setService('uiWorkspace', {
+    openSession: (id: string) => openedSessions.push(id),
+    async archiveSession(id: string) { archivedSessions.push(id) },
+  })
+  baseCtx.setService('conversation', {
+    input: {
+      for: () => ({
+        addReferences: (refs: unknown[]) => (addedRefs.push(...refs), true),
+        notify: () => {},
+        focus: () => { focused += 1 },
+      }),
+      requestDraftInitialization: (_b: unknown, o: unknown) => (draftInits.push(o), 'applied'),
     },
-    inject: (deps: readonly string[], fn: (scope: unknown) => void) => { if (deps.every(d => d in ctx)) fn(ctx) },
-    effect: (fn: () => () => void) => { const c = fn(); cleanups.push(c); return c },
+  })
+
+  const registeredSlots = {
+    get(name: string) {
+      const entry = baseCtx.slots.entriesOfSlot(name)[0]
+      return entry ? { options: entry.options as Record<string, unknown>, Component: entry.component as React.ComponentType<any> } : undefined
+    },
   }
 
   return {
-    ctx: ctx as unknown as Context,
+    ctx: baseCtx as unknown as Context,
     registeredSlots, registeredMenus, menuNotices, createdSessions, addedRefs, draftInits, openedSessions, archivedSessions,
-    workspacesState, sessionsListState, t,
-    setLocale: (next: string) => { activeLocale = next },
+    workspacesState, sessionsListState,
+    t: (ns: string) => baseCtx.locale.bind(ns),
+    setLocale: (next: string) => { baseCtx.locale.setLocale(next) },
     setSubagent: (next: unknown) => { subagentAddr = next },
     setRemoteHost: (next: unknown) => { remoteHost = next },
     getFocused: () => focused,
-    dispose: () => { for (const fn of cleanups.reverse()) fn() },
+    dispose: () => { baseCtx.disposeSync() },
   }
 }
 
