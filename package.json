@@ -105,7 +105,7 @@
     "@deepseek-ai/dsh-working-directory": "0.4.0-alpha.1",
     "@deepseek-ai/dsh-workspace": "0.4.0-alpha.1",
     "@deepseek-ai/schemastery": "3.20.2-alpha.3",
-    "@miorin/dsh-http-bridge": "link:../../packages/dsh-http-bridge",
+    "@miorin/dsh-http-bridge": "0.1.0",
     "@miorin/dsh-plugin-knobs-ui": "link:../../packages/dsh-plugin-knobs-ui",
     "@miorin/dsh-plugin-test-kit": "0.1.1",
     "@miorin/file-based-context-continuation": "link:../../packages/file-based-context-continuation",

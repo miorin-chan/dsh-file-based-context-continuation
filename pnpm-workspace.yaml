@@ -84,3 +84,4 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-client-ui-input-trigger@0.4.0-alpha.1'
   - '@deepseek-ai/dsh-sandbox-policy@0.4.0-alpha.1'
   - '@miorin/dsh-plugin-test-kit@0.1.1'
+  - '@miorin/dsh-http-bridge@0.1.0'
