@@ -13,7 +13,6 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import {
   applyWorkspaceContextPatch,
-  isPlainObject,
   parseWorkspaceContextPatch,
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
@@ -27,14 +26,11 @@ import {
   writeWorkspaceContextConfig,
   type ParsedHandoffArgs,
 } from '@miorin/file-based-context-continuation/node'
+import { jsonResponse, readJsonObjectBody, registerFetchRoute } from '@miorin/dsh-http-bridge/host'
 import { ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
 import { isSubagentSession } from './tool.js'
 
-const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' }
-
-function json(payload: unknown, status = 200): Response {
-  return Response.json(payload, { status, headers: NO_STORE_HEADERS })
-}
+const json = jsonResponse
 
 export interface ContextRecordsRouteGlobalConfig {
   readonly contextDir: string
@@ -92,24 +88,29 @@ export function registerContextRecordsRoute(
   scope: Context,
   options: ContextRecordsRouteOptions,
 ): void {
-  scope.effect(() => scope.connection.fetch.register({
+  registerFetchRoute(scope, {
     path: RECORDS_API_PATH,
     methods: ['POST'],
     requestBody: 'buffered',
-    async fetch(request) {
-      const contentType = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-      if (contentType !== undefined && contentType !== '' && contentType !== 'application/json') {
-        return json({ ok: false, reason: 'invalid', message: 'Expected application/json body.' }, 415)
-      }
-      let body: unknown
-      try {
-        body = await request.json()
-      } catch {
-        return json({ ok: false, reason: 'invalid', message: 'Request body must be valid JSON.' }, 400)
-      }
-      if (!isPlainObject(body)) {
-        return json({ ok: false, reason: 'invalid', message: 'Request body must be a JSON object.' }, 400)
-      }
+    description: `${ENTRY_ID}: records route`,
+    async handle(request, { signal }) {
+      const parsedBody = await readJsonObjectBody(request, {
+        allowMissingContentType: true,
+        formatError: ({ status, reason }) => json(
+          {
+            ok: false,
+            reason: 'invalid',
+            message: reason === 'unsupported-media-type'
+              ? 'Expected application/json body.'
+              : reason === 'not-an-object'
+                ? 'Request body must be a JSON object.'
+                : 'Request body must be valid JSON.',
+          },
+          status,
+        ),
+      })
+      if (!parsedBody.ok) return parsedBody.response
+      const body = parsedBody.value
 
       const { action } = body
       if (action === 'workspace-config-get' || action === 'workspace-config-set') {
@@ -193,8 +194,8 @@ export function registerContextRecordsRoute(
       }
       let rootDir: string | undefined
       if (agent !== undefined && wd !== undefined && typeof wd.ensure === 'function') {
-        rootDir = await wd.ensure(agent, request.signal)
-        request.signal.throwIfAborted()
+        rootDir = await wd.ensure(agent, signal)
+        signal.throwIfAborted()
       } else {
         rootDir = wd !== undefined ? wd.get(session) : session.header.cwd
       }
@@ -210,7 +211,7 @@ export function registerContextRecordsRoute(
       })
       try {
         if (action === 'list') {
-          return json(await service.executeRecords({ action: 'list' }, undefined, { signal: request.signal }))
+          return json(await service.executeRecords({ action: 'list' }, undefined, { signal }))
         }
         return json(service.prepareHandoff(parsedHandoff!))
       } catch (error) {
@@ -221,5 +222,5 @@ export function registerContextRecordsRoute(
         )
       }
     },
-  }), `${ENTRY_ID}: records route`)
+  })
 }

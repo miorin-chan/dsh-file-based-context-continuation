@@ -402,3 +402,66 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     rmSync(wsPlain, { recursive: true, force: true })
   }
 })
+
+test('disposing host scope aborts in-flight records route work via composite signal', async () => {
+  let ensureSignal: AbortSignal | undefined
+  let markStarted!: () => void
+  const started = new Promise<void>(resolve => { markStarted = resolve })
+  const routes: MockRoute[] = []
+  const cleanups: (() => void | Promise<void>)[] = []
+  const session = { id: 'session-1', header: { id: 'session-1', cwd: '/repo', origin: 'user' as const } }
+  const agent = { session }
+  const services: Record<string, unknown> = {
+    workingDirectory: {
+      get: () => undefined,
+      host: () => undefined,
+      ensure: async (_agent: unknown, signal: AbortSignal) => {
+        ensureSignal = signal
+        markStarted()
+        await new Promise<void>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')), { once: true })
+        })
+        return '/repo'
+      },
+    },
+    sessionController: { resolveAgent: async () => ({ agent }) },
+  }
+  const effect = (fn: () => () => void | Promise<void>) => {
+    const cleanup = fn()
+    cleanups.push(cleanup)
+    return cleanup
+  }
+  const scope = {
+    get: (key: string) => services[key],
+    effect,
+    connection: { fetch: { register: (route: MockRoute) => (routes.push(route), () => { routes.splice(routes.indexOf(route), 1) }) } },
+  }
+  const ctx = {
+    fiber: { id: 'fbcc-fiber' },
+    get: (key: string) => services[key],
+    systemPrompt: { getSectionOrder: () => 9000, section: () => () => {} },
+    inject: (deps: readonly string[], cb: (s: unknown) => void) => {
+      if (deps.includes('connection')) cb(scope)
+    },
+    effect,
+    on: () => () => {},
+    emit: () => {},
+  }
+
+  apply(ctx as unknown as Context, Config({}))
+  const route = routes.find(item => item.path === RECORDS_API_PATH)!
+  assert.ok(route)
+
+  const pending = route.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'list', sessionId: 'session-1' }),
+  }))
+  await started
+  assert.equal(ensureSignal?.aborted, false)
+
+  for (const cleanup of cleanups.reverse()) await cleanup()
+  assert.equal(ensureSignal?.aborted, true)
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(routes.length, 0)
+})

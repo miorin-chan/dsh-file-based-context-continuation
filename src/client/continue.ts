@@ -11,6 +11,7 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { createLazyTransportFetch, requestJsonResult, type TransportFetch } from '@miorin/dsh-http-bridge/client'
 import type { MatchedContextTarget } from '@miorin/file-based-context-continuation/core'
 import { RECORDS_API_PATH } from '../lib/dsh.js'
 
@@ -55,28 +56,22 @@ export function isMatchedTarget(value: unknown): value is MatchedContextTarget {
 
 /** Send one JSON POST request to `RECORDS_API_PATH` and return the decoded object. */
 export async function postContextRecordsRoute(
-  fetchImpl: typeof fetch,
+  fetchImpl: TransportFetch | undefined,
   body: Record<string, unknown>,
   signal: AbortSignal,
   loadFailedText: string,
 ): Promise<Record<string, unknown>> {
-  let response: Response
-  try {
-    response = await fetchImpl(RECORDS_API_PATH, {
-      method: 'POST',
-      signal,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  } catch {
-    signal.throwIfAborted()
-    throw new Error(loadFailedText)
-  }
-  signal.throwIfAborted()
   let data: unknown
   try {
-    data = await response.json()
+    const result = await requestJsonResult(RECORDS_API_PATH, {
+      method: 'POST',
+      json: body,
+      signal,
+      fetch: fetchImpl,
+    })
+    data = result.data
   } catch {
+    signal.throwIfAborted()
     throw new Error(loadFailedText)
   }
   signal.throwIfAborted()
@@ -120,8 +115,9 @@ export function shouldArchiveOnClick(
 export function createContinueFromContextAction(
   ctx: Context,
   signal: AbortSignal,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: TransportFetch,
 ) {
+  const doFetch = createLazyTransportFetch(fetchImpl)
   const notifyError = (sessionId: SessionId, message: string): void => {
     if (signal.aborted) return
     const binding = ctx.sessions.binding(sessionId)
@@ -139,7 +135,7 @@ export function createContinueFromContextAction(
       try {
         const locale = readActiveLocale(ctx.locale)
         const data = await postContextRecordsRoute(
-          fetchImpl,
+          doFetch,
           {
             action: 'handoff',
             sessionId: request.sourceSessionId,

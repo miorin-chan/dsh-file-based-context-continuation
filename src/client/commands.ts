@@ -13,6 +13,7 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { CommandUiContract, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { CommandClaim, InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { createLazyTransportFetch, type TransportFetch } from '@miorin/dsh-http-bridge/client'
 import { CONTINUE_COMMAND_NAME, ENTRY_ID } from '../lib/dsh.js'
 import {
   isMatchedTarget,
@@ -40,7 +41,7 @@ export interface ContextContinueCommandDeps {
   readonly inputTriggers: Pick<InputTriggerServiceContract, 'registerSource'>
   readonly effect: Context['effect']
   readonly continueFromContext: ReturnType<typeof createContinueFromContextAction>
-  readonly fetchImpl?: typeof fetch
+  readonly fetchImpl?: TransportFetch
 }
 
 function isRecordRow(value: unknown): value is RecordRow {
@@ -56,7 +57,7 @@ function isRecordRow(value: unknown): value is RecordRow {
 export function registerContextContinueCommand(deps: ContextContinueCommandDeps): void {
   const lifetime = new AbortController()
   const t = deps.locale.bind(namespace)
-  const doFetch = deps.fetchImpl ?? fetch
+  const doFetch = createLazyTransportFetch(deps.fetchImpl)
 
   const isAvailableSession = (sessionId: SessionId): boolean => {
     if (lifetime.signal.aborted) return false

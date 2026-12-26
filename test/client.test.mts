@@ -542,3 +542,61 @@ test('workspace context menu toggles .dsh/context-continuation.json flags, reset
     document.head.innerHTML = ''
   }
 })
+
+test('client records requests prefer globalThis.__DSH_TRANSPORT__.fetch over globalThis.fetch', async () => {
+  const carrierCalls: string[] = []
+  let globalFetchCalls = 0
+  const transportHost = globalThis as { __DSH_TRANSPORT__?: { fetch?: (input: string, init?: RequestInit) => Promise<Response> } }
+  const prevTransport = transportHost.__DSH_TRANSPORT__
+  const prevFetch = globalThis.fetch
+
+  transportHost.__DSH_TRANSPORT__ = {
+    async fetch(input, init) {
+      carrierCalls.push(`${init?.method ?? 'GET'}:${input}`)
+      return Response.json({
+        ok: true,
+        action: 'workspace-config-get',
+        workspaceConfig: {},
+        effective: { contextDir: 'tasks', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
+      })
+    },
+  }
+  const failingGlobalFetch: typeof fetch = async () => {
+    globalFetchCalls += 1
+    throw new Error('globalThis.fetch should not be called when __DSH_TRANSPORT__.fetch is present')
+  }
+
+  try {
+    const client = createMockClient({ locale: 'zh', form: createFakeForm().form, withContextMenus: true })
+    const loaded = loadClientBundle(CLIENT_BUNDLE_URL, {
+      expectedId: '@miorin/dsh-file-based-context-continuation',
+      react: React,
+      jsxRuntime,
+      primitives: {
+        Tooltip: ({ children }: { children: React.ReactElement }) => children,
+        Button: 'button',
+        Input: 'input',
+        StateDot: 'span',
+        Switch: 'button',
+        IconContextInjectionOutlineMedium: () => null,
+        IconFolderOpenOutlineMedium: () => null,
+        IconListPenOutlineMedium: () => null,
+        IconNewChatOutlineMedium: () => null,
+        IconRefreshOutlineRegular: () => null,
+      },
+    })
+    globalThis.fetch = failingGlobalFetch
+    loaded.plugin.apply(client.ctx)
+    await new Promise(resolve => setTimeout(resolve, 15))
+
+    assert.ok(carrierCalls.length >= 1, 'expected at least one request through __DSH_TRANSPORT__.fetch')
+    assert.ok(carrierCalls.every(entry => entry === `POST:${RECORDS_API_PATH}`))
+    assert.equal(globalFetchCalls, 0)
+    client.dispose()
+  } finally {
+    globalThis.fetch = prevFetch
+    if (prevTransport === undefined) delete transportHost.__DSH_TRANSPORT__
+    else transportHost.__DSH_TRANSPORT__ = prevTransport
+    document.head.innerHTML = ''
+  }
+})

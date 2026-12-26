@@ -13,6 +13,7 @@ import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import type { ContextMenuTargetMap, ContextMenus, MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import { createLazyTransportFetch, type TransportFetch } from '@miorin/dsh-http-bridge/client'
 import {
   isEmptyWorkspaceContextConfig,
   parseWorkspaceContextConfig,
@@ -66,10 +67,10 @@ function sameWorkspaceConfig(a: WorkspaceContextConfig | undefined, b: Workspace
 /** Create the per-workspace config cache backed by `RECORDS_API_PATH`. */
 export function createWorkspaceConfigClient(params: {
   readonly signal: AbortSignal
-  readonly fetchImpl?: typeof fetch
+  readonly fetchImpl?: TransportFetch
   readonly loadFailedText: () => string
 }): WorkspaceConfigClient {
-  const doFetch = params.fetchImpl ?? fetch
+  const doFetch = createLazyTransportFetch(params.fetchImpl)
   const cache = new Map<string, WorkspaceContextConfig>()
   const inflight = new Map<string, Promise<WorkspaceContextConfig>>()
   const listeners = new Set<() => void>()
