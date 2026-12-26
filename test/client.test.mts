@@ -464,6 +464,8 @@ test('/context-continue restricts to root local sessions, searches in zh/en, pic
     assert.deepEqual(plain(lastListBody), { action: 'list', sessionId: 'session-1' })
     assert.deepEqual(plain(state.options.map(o => o.id)), ['2026-12-24-auth', '2026-11-18-older'])
     assert.ok(state.options[0]!.detail?.includes('placeholder'))
+    assert.ok(state.searchLabels.empty.includes('/context-continue'))
+    assert.ok(state.searchLabels.noResults.includes('/context-continue'))
 
     await app.popup.select(0)
     await new Promise(r => setTimeout(r, 10))
