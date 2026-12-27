@@ -28,6 +28,7 @@ import {
   KnobsPanel,
   knobsFeedbackKey,
   knobsFeedbackTone,
+  useKnobField,
   useKnobSave,
   useKnobTextDraft,
 } from '@miorin/dsh-plugin-knobs-ui'
@@ -236,9 +237,12 @@ function SettingsFormBody({ form, t }: {
   const saveDir = useKnobSave<string | null>(next =>
     next === null ? form.unset('contextDir') : form.set('contextDir', next),
   )
-  const savePlaceholder = useKnobSave<boolean | null>(next =>
-    next === null ? form.unset('placeholderByDefault') : form.set('placeholderByDefault', next),
-  )
+  const placeholderField = useKnobField<boolean>({
+    value: configuredPlaceholder,
+    status,
+    writable,
+    save: next => (next ? form.set('placeholderByDefault', true) : form.unset('placeholderByDefault')),
+  })
 
   const dirText = useKnobTextDraft<HTMLInputElement>({
     value: configuredDir,
@@ -266,16 +270,7 @@ function SettingsFormBody({ form, t }: {
   })
 
   const dirBusy = saveDir.pending !== undefined || status === 'loading'
-  const placeholderBusy = savePlaceholder.pending !== undefined || status === 'loading'
-  const placeholderFeedbackKey = knobsFeedbackKey({
-    status,
-    writable,
-    saving: savePlaceholder.pending !== undefined,
-    failed: savePlaceholder.failed,
-  })
-  const placeholderFeedback = placeholderFeedbackKey !== undefined
-    ? { id: `${placeholderDescId}-status`, text: t(placeholderFeedbackKey), tone: knobsFeedbackTone(placeholderFeedbackKey) }
-    : undefined
+  const placeholderFeedback = placeholderField.rowFeedback(t, `${placeholderDescId}-status`)
   const dirFeedbackKey = knobsFeedbackKey({
     status,
     writable,
@@ -330,25 +325,25 @@ function SettingsFormBody({ form, t }: {
       />
 
       <KnobRow
-        aria-busy={placeholderBusy || undefined}
+        aria-busy={placeholderField.busy || undefined}
         data-dsh-fbcc-placeholder-switch=""
         icon={<IconListPenOutlineMedium size={16} />}
         title={t('placeholderLabel')}
-        onTitleClick={canEdit ? () => {
-          void savePlaceholder.commit(configuredPlaceholder ? null : true)
+        onTitleClick={placeholderField.canEdit ? () => {
+          void placeholderField.commit(!placeholderField.value)
         } : undefined}
-        indicator={placeholderBusy ? <StateDot state="ongoing" size={12} /> : undefined}
+        indicator={placeholderField.busy ? <StateDot state="ongoing" size={12} /> : undefined}
         description={t('placeholderDesc')}
         descriptionId={placeholderDescId}
         feedback={placeholderFeedback}
         control={(
           <Switch
-            checked={configuredPlaceholder}
-            disabled={!canEdit}
+            checked={placeholderField.value}
+            disabled={placeholderField.disabled}
             label={t('placeholderLabel')}
             describedBy={`${placeholderDescId}${placeholderFeedback !== undefined ? ` ${placeholderFeedback.id}` : ''}`}
             onChange={(next) => {
-              if (canEdit) void savePlaceholder.commit(next ? true : null)
+              void placeholderField.commit(next)
             }}
           />
         )}

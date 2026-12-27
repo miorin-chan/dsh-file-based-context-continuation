@@ -19,6 +19,7 @@ import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-working-directory'
 // Bundled from @deepseek-ai/schemastery 3.20.2-alpha.3, src/index.ts (boolean, const, object, string, union).
 import z from '@deepseek-ai/schemastery'
+import { disableAutoSettingsForm, readVolatile } from '@miorin/dsh-plugin-knobs-ui/host'
 import {
   DEFAULT_CONFIG,
   normalizeContextDir,
@@ -61,22 +62,12 @@ export const Config = z.object({
   opening: TemplateConfigSchema.default(DEFAULT_CONFIG.opening).volatile(),
 })
 
-function readVolatile<T>(field: Volatile<T> | T | undefined, fallback: T): T {
-  if (field === undefined) return fallback
-  if (typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function') {
-    return field.get() as T
-  }
-  return field as T
-}
-
 /**
  * Register the configurable system-prompt section, `context_records` tool, and
  * authenticated records route, updating prompt text whenever volatile settings change.
  */
 export function apply(ctx: Context, config?: HostConfig): void {
-  ctx.inject(['settings'], (scope) => {
-    scope.effect(() => scope.settings.configure({ auto: false }, ctx.fiber))
-  })
+  disableAutoSettingsForm(ctx)
 
   const currentContextDir = (): string =>
     normalizeContextDir(readVolatile(config?.contextDir, DEFAULT_CONFIG.contextDir))
