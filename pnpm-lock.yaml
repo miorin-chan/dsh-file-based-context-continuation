@@ -104,6 +104,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: 3.21.0
         version: 3.21.0
+      '@miorin/dsh-atelier':
+        specifier: link:../../packages/dsh-atelier
+        version: link:../../packages/dsh-atelier
       '@miorin/dsh-http-bridge':
         specifier: 0.1.0
         version: 0.1.0

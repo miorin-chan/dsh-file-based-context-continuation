@@ -1,63 +1,47 @@
-/**
- * Right-Sidebar tab (`context-records`) for browsing, continuing, archiving,
- * and restoring active, formal archived, and optional discarded (`deadbeef/`)
- * task records for the mounted local root session.
- */
+/** On-demand record management UI, shared by workspaces and local root Sessions. */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   Button,
   Checkbox,
   IconRefreshOutlineRegular,
   Input,
+  Modal,
   SegmentedControl,
   Tag,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ChatConversationViewNode, ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import type { ShortcutCommandId, Shortcuts } from '@deepseek-ai/dsh-client-shortcuts/client'
-import type {
-  SidebarRightTabDefinition,
-  UseSidebarRightTabInfo,
-} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { AtelierBodyProps } from '@miorin/dsh-atelier'
+import type { SnapshotCache } from '@miorin/dsh-atelier/cache'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { createLazyTransportFetch, type TransportFetch } from '@miorin/dsh-http-bridge/client'
+import type { TransportFetch } from '@miorin/dsh-http-bridge/client'
 import {
   extractAssistantMarkdown,
   extractContextTargets,
   matchContextTargets,
 } from '@miorin/file-based-context-continuation/core'
-import {
-  ENTRY_ID,
-  SIDEBAR_GUIDE_ID,
-  SIDEBAR_GUIDE_ORDER,
-  SIDEBAR_SHORTCUT_ID,
-  SIDEBAR_TAB_ID,
-  SIDEBAR_TAB_KIND,
-} from '../lib/dsh.js'
+import { recordsKey, type WorkspaceConfigClient } from './workspace-menu.js'
+import type { createRecordsReading, Reading } from './reading.js'
 import {
   isMatchedTarget,
   postContextRecordsRoute,
-  readActiveLocale,
   sessionWorkingDirectory,
   shouldArchiveOnClick,
-  type ActiveLocaleReader,
   type createContinueFromContextAction,
 } from './continue.js'
-import { ContextContinueIcon } from './icon.js'
-import { namespace } from './locales.js'
+import type { namespace } from './locales.js'
 
 const RECORD_NAME_RE = /^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*$/
 const MENTION_TOKEN_RE = /(?:^|[\s([{"'])@(?:"([^"\n]+)"|([^\s,.;:!?)\]}"']+))/g
 
-type TabScope = 'active' | 'archived'
+type TabScope = Reading['scope']
 type ArchiveMode = 'default' | 'establish' | 'forcePlaceholder'
 
-interface SidebarRecordRow {
+interface RecordRow {
   readonly name: string
   readonly title: string
   readonly status?: string
@@ -82,7 +66,7 @@ interface PanelNotice {
   readonly refs?: readonly ExternalRefItem[]
 }
 
-export const RECORDS_SIDEBAR_STYLES = `
+export const recordsStyles = `
 .dsh-fbcc-panel {
   display: flex;
   flex-direction: column;
@@ -145,6 +129,11 @@ export const RECORDS_SIDEBAR_STYLES = `
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+.dsh-fbcc-panel-refs > span,
+.dsh-fbcc-preview pre {
+  user-select: text;
+  cursor: text;
 }
 .dsh-fbcc-panel-ref-btn {
   padding: 1px 6px;
@@ -251,16 +240,37 @@ export const RECORDS_SIDEBAR_STYLES = `
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
-.dsh-fbcc-panel-tab-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+.dsh-fbcc-panel[data-global] {
+  width: min(100%, 880px);
+  margin-inline: auto;
+  padding: 16px clamp(12px, 3vw, 28px);
 }
-.dsh-fbcc-panel-tab-title svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
+.dsh-fbcc-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.dsh-fbcc-panel-heading button {
+  color: inherit;
+}
+.dsh-fbcc-panel .dsh-fbcc-record-card[data-selected] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-fbcc-preview.dsh-fbcc-preview {
+  width: min(800px, 100%);
+}
+.dsh-fbcc-preview pre {
+  max-height: 60vh;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-primary);
 }
 @media (pointer: coarse) {
   .dsh-fbcc-panel .dsh-fbcc-panel-search input {
@@ -358,84 +368,9 @@ export function extractSessionCitedRecordNames(
   return names
 }
 
-/** Open `SIDEBAR_TAB_KIND` once `sidebarRight.mounted` settles on `targetSessionId`. */
-export function scheduleSidebarRecordsOpen(
-  sidebarRight: Pick<Context['sidebarRight'], 'mounted' | 'openTab'>,
-  targetSessionId: string,
-  options?: {
-    readonly maxAttempts?: number
-    readonly schedule?: (fn: () => void) => () => void
-  },
-): () => void {
-  const mountedNow = sidebarRight.mounted.getSnapshot()
-  if (mountedNow === targetSessionId) {
-    sidebarRight.openTab(SIDEBAR_TAB_KIND)
-    return () => {}
-  }
-
-  let cancelled = false
-  let attempts = 0
-  let cancelScheduled: (() => void) | undefined
-  let unsubscribeMounted: (() => void) | undefined
-  const maxAttempts = options?.maxAttempts ?? 20
-  const schedule = options?.schedule ?? ((fn: () => void) => {
-    if (typeof requestAnimationFrame === 'function') {
-      const id = requestAnimationFrame(fn)
-      return () => { cancelAnimationFrame(id) }
-    }
-    const id = setTimeout(fn, 16)
-    return () => { clearTimeout(id) }
-  })
-
-  const cleanup = (): void => {
-    if (cancelled) return
-    cancelled = true
-    cancelScheduled?.()
-    unsubscribeMounted?.()
-  }
-
-  const tryOpen = (): boolean => {
-    if (cancelled) return true
-    if (sidebarRight.mounted.getSnapshot() !== targetSessionId) return false
-    sidebarRight.openTab(SIDEBAR_TAB_KIND)
-    return true
-  }
-
-  const step = (): void => {
-    if (cancelled) return
-    const current = sidebarRight.mounted.getSnapshot()
-    if (current !== undefined && current !== targetSessionId) {
-      cleanup()
-      return
-    }
-    if (tryOpen()) {
-      cleanup()
-      return
-    }
-    attempts += 1
-    if (attempts >= maxAttempts) {
-      cleanup()
-      return
-    }
-    cancelScheduled = schedule(step)
-  }
-
-  unsubscribeMounted = sidebarRight.mounted.subscribe(() => {
-    if (cancelled) return
-    const current = sidebarRight.mounted.getSnapshot()
-    if (current !== undefined && current !== targetSessionId) {
-      cleanup()
-      return
-    }
-    if (tryOpen()) cleanup()
-  })
-  cancelScheduled = schedule(step)
-  return cleanup
-}
-
-function isSidebarRecordRow(value: unknown): value is SidebarRecordRow {
+function isRecordRow(value: unknown): value is RecordRow {
   if (typeof value !== 'object' || value === null) return false
-  const row = value as Partial<SidebarRecordRow>
+  const row = value as Partial<RecordRow>
   return typeof row.name === 'string'
     && typeof row.title === 'string'
     && (row.state === 'active' || row.state === 'archived')
@@ -455,170 +390,188 @@ function parseExternalRefs(value: unknown): readonly ExternalRefItem[] {
   ))
 }
 
-export interface EffectiveConfigUpdate {
-  readonly workspaceId?: string
-  readonly sessionId: SessionId
-  readonly contextDir: string
-  readonly archiveRootDir?: string
-  readonly placeholderByDefault?: boolean
+export interface Listing {
+  rootDir: string
+  contextDir: string
+  archiveRootDir: string
+  records: readonly RecordRow[]
 }
 
-interface SidebarTabInjected {
-  readonly locale: ActiveLocaleReader
-  readonly sidebarRightTabs: Pick<Context['sidebarRightTabs'], 'candidates'>
-  readonly continueFromContext: ReturnType<typeof createContinueFromContextAction>
-  readonly getDefaultContextDir: (workspaceId: string | undefined, sessionId: SessionId) => string
-  readonly onEffectiveConfig?: (update: EffectiveConfigUpdate) => void
-  readonly fetchImpl?: TransportFetch
+interface RecordsProps {
+  view: AtelierBodyProps
+  cache: SnapshotCache<Listing>
+  reading: ReturnType<typeof createRecordsReading>
+  config: WorkspaceConfigClient
+  rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, effective: unknown): void
+  signal: AbortSignal
+  doFetch: TransportFetch
+  continueFromContext: ReturnType<typeof createContinueFromContextAction>
+  t: PropsLocale<typeof namespace>['t']
+  candidates: Context['sidebarRightTabs']['candidates']
 }
 
-type SidebarTabProps = PropsRuntime<'sidebar.right.pane.tab'>
-  & PropsLocale<typeof namespace>
-  & { readonly hooks: { readonly tabInfo: UseSidebarRightTabInfo } }
-  & SidebarTabInjected
+type Target =
+  | { kind: 'workspace'; workspaceId: WorkspaceId }
+  | { kind: 'session'; sessionId: SessionId; canArchive: boolean; chat: ChatSnapshot; cwd?: string }
 
-function RecordsSidebarTitle(props: { readonly t: PropsLocale<typeof namespace>['t'] }): ReactNode {
+function Preview({ workspaceId, record, doFetch, signal, t, onClose }: Pick<RecordsProps, 'doFetch' | 'signal' | 't'> & {
+  workspaceId: WorkspaceId
+  record: RecordRow
+  onClose(): void
+}) {
+  const [result, setResult] = useState<{ text: string; truncated: boolean } | 'error' | null>(null)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    const lifetime = AbortSignal.any([signal, controller.signal])
+    setResult(null)
+    void postContextRecordsRoute(doFetch, { action: 'preview', workspaceId, task: record.taskDir }, lifetime, t('previewFailed'))
+      .then(data => {
+        if (!lifetime.aborted) setResult(data.ok === true && typeof data.text === 'string'
+          ? { text: data.text, truncated: data.truncated === true } : 'error')
+      }).catch(() => { if (!lifetime.aborted) setResult('error') })
+    return () => controller.abort()
+  }, [workspaceId, record.taskDir, retry, signal, doFetch, t])
   return (
-    <span className="dsh-fbcc-panel-tab-title">
-      <ContextContinueIcon size={14} />
-      <span>{props.t('sidebarTabTitle')}</span>
-    </span>
+    <Modal open onClose={onClose} title={record.title} closeLabel={t('dialogClose')} className="dsh-fbcc-preview">
+      {result === null ? <p role="status">{t('sidebarLoading')}</p>
+        : result === 'error' ? <div role="alert">{t('previewFailed')}
+          <Button variant="ghost" size="sm" onClick={() => setRetry(n => n + 1)}>{t('retry')}</Button>
+        </div> : <>
+          {result.truncated && <p role="status">{t('previewTruncated')}</p>}
+          <pre data-dsh-fbcc-preview="" tabIndex={0}>{result.text}</pre>
+        </>}
+    </Modal>
   )
 }
 
-function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
-  const {
-    sessionId,
-    useChat,
-    useSessions,
-    useWorkspaces,
-    useSession,
-    useProjection,
-    useAccess,
-    useTabInfo,
-    locale,
-    sidebarRightTabs,
-    continueFromContext,
-    getDefaultContextDir,
-    onEffectiveConfig,
-    fetchImpl,
-    t,
-  } = props
-
-  const doFetch = useMemo(() => createLazyTransportFetch(fetchImpl), [fetchImpl])
-  const tabInfo = useTabInfo()
-  const visible = tabInfo.tab.visible
+/** Only this branch has Session hooks. A global workspace must work with an empty Session catalog. */
+function SessionRecords(props: RecordsProps) {
+  const { sessionId, useSession, useProjection, useSessions, useWorkspaces, useAccess, useChat } =
+    props.view.slot as PropsRuntime<'sidebar.right.pane.tab'>
   const subagent = useSession(state => state.subagent)
-  const remoteHost = useProjection?.('workingDirectoryHost')
-  const workspace = useWorkspaces(state => state.items.find(item => item.sessionIds.includes(sessionId)))
+  const host = useProjection('workingDirectoryHost')
+  const chat = useChat(snapshot => snapshot)
   const archived = useWorkspaces(state => state.archivedSessionIds.includes(sessionId))
   const canArchive = useAccess('workspace/archiveSession') && !archived
-  const cwd = useSessions(list => sessionWorkingDirectory(list, sessionId, workspace?.path))
-  const eligible = subagent === null && (remoteHost === undefined || remoteHost === null)
+  const cwd = useSessions(list => sessionWorkingDirectory(list, sessionId))
+  if (subagent !== null || host != null) {
+    return <div className="dsh-fbcc-panel" data-dsh-fbcc-panel="">
+      <p className="dsh-fbcc-panel-empty">{props.t('sidebarUnavailable')}</p>
+    </div>
+  }
+  const target: Target = { kind: 'session', sessionId, canArchive, chat, cwd }
+  return props.view.workspace
+    ? <WorkspaceRecords {...props} key={cwd} workspaceId={props.view.workspace.workspaceId as WorkspaceId} target={target} />
+    : <StandaloneRecords {...props} key={cwd} target={target} />
+}
 
+function StandaloneRecords(props: RecordsProps & { target: Target }) {
+  const { useAccess } = props.view.slot as PropsRuntime<'sidebar.right.pane.tab'>
+  return <RecordsList {...props} canCreate={useAccess('session/create')} />
+}
+
+function WorkspaceRecords(props: RecordsProps & { workspaceId: WorkspaceId; target: Target }) {
+  const { useWorkspaceAccess } = props.view.slot as PropsRuntime<'main'>
+  const canCreate = useWorkspaceAccess(props.workspaceId, 'session/create')
+  return <RecordsList {...props} canCreate={canCreate} />
+}
+
+export function Records(props: RecordsProps) {
+  const { view } = props
+  if (!view.visible) return null
+  if (view.kind === 'session') return <SessionRecords key={view.scopeId} {...props} />
+  const workspaceId = view.workspace.workspaceId as WorkspaceId
+  return <WorkspaceRecords key={view.scopeId} {...props} workspaceId={workspaceId} target={{ kind: 'workspace', workspaceId }} />
+}
+
+function RecordsList({
+  target, view, cache, config, reading, t, doFetch, signal, continueFromContext, candidates, canCreate, rememberSessionConfig,
+}: RecordsProps & { target: Target; canCreate: boolean }) {
+  const { scopeId, viewJump, activityAt, refresh: request, requestRefresh: refresh } = view
+  const sessionId = target.kind === 'session' ? target.sessionId : undefined
+  const cwd = target.kind === 'session' ? target.cwd : undefined
+  const chat = target.kind === 'session' ? target.chat : undefined
+  const canArchive = target.kind === 'session' && target.canArchive
+  const workspaceId = view.workspace?.workspaceId
+  const route = useMemo(() => sessionId === undefined ? { workspaceId } : { sessionId }, [sessionId, workspaceId])
+  // A Session may have changed its working directory since joining the Workspace.
+  const sharesRoot = target.kind === 'workspace' || (cwd !== undefined && cwd === view.workspace?.path)
+  const key = useSyncExternalStore(config.subscribe,
+    () => sharesRoot && workspaceId ? config.recordsKey(workspaceId) : JSON.stringify([scopeId, cwd]))
+  const snapshot = useSyncExternalStore(cache.subscribe, () => cache.get(scopeId, key))
+  const { loading, data: listing, error, invalidated } = snapshot
+  const loadError = error === null ? null : error instanceof Error ? error.message : t('recordsLoadFailed')
+  const loaded = listing !== undefined
+  const records = listing?.records ?? []
+  const lastRequest = useRef<number | undefined>(undefined)
+  const read = useCallback((force: boolean) => cache.read(scopeId, key, async abort => {
+    const data = await postContextRecordsRoute(doFetch, { action: 'list', ...route, scope: 'all', includeDeadbeef: true },
+      abort, t('recordsLoadFailed'))
+    const { rootDir, effective } = data
+    if (data.ok !== true || !Array.isArray(data.records) || !data.records.every(isRecordRow)
+      || typeof rootDir !== 'string' || !effective || typeof effective !== 'object'
+      || !('contextDir' in effective) || typeof effective.contextDir !== 'string'
+      || !('archiveRootDir' in effective) || typeof effective.archiveRootDir !== 'string') {
+      throw new Error(typeof data.message === 'string' ? data.message : t('recordsLoadFailed'))
+    }
+    const { contextDir, archiveRootDir } = effective
+    const actualKey = recordsKey(rootDir, { contextDir, archiveRootDir })
+    if (sessionId && !sharesRoot) rememberSessionConfig(sessionId, cwd, effective)
+    if (workspaceId && sharesRoot && actualKey !== config.recordsKey(workspaceId)) {
+      void config.load(workspaceId, { fresh: true }).catch(() => undefined)
+    }
+    return { key: actualKey, data: { records: data.records, rootDir, contextDir, archiveRootDir } }
+  }, { force, activityAt }), [cache, scopeId, key, doFetch, route, t, workspaceId, sharesRoot, config, activityAt,
+    sessionId, cwd, rememberSessionConfig])
+
+  useEffect(() => {
+    const requested = request && lastRequest.current !== request.revision
+    lastRequest.current = request?.revision
+    void read(Boolean(requested && request.reason !== 'activity' && request.reason !== 'visible'))
+  }, [read, request?.revision, request?.reason])
+  useEffect(() => { if (invalidated) void read(false) }, [invalidated, read])
+
+  const list = useRef<HTMLDivElement>(null)
   const segmentId = useId()
-  const [scope, setScope] = useState<TabScope>('active')
-  const [search, setSearch] = useState('')
-  const [includeDeadbeef, setIncludeDeadbeef] = useState(false)
-  const [records, setRecords] = useState<readonly SidebarRecordRow[]>([])
-  const [rootDir, setRootDir] = useState('')
-  const [effectiveContextDir, setEffectiveContextDir] = useState(() => getDefaultContextDir(workspace?.workspaceId, sessionId))
-  const [loaded, setLoaded] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [busyRecord, setBusyRecord] = useState<string | null>(null)
-  const [pendingConfirm, setPendingConfirm] = useState<{ readonly name: string; readonly mode: ArchiveMode } | null>(null)
+  const [state, setState] = useState<Reading>(() => reading.get(scopeId) ?? {
+    scope: 'active', search: '', includeDeadbeef: false, selected: null, scroll: 0,
+  })
+  const { scope, search, selected, includeDeadbeef } = state
+  const save = (patch: Partial<Reading>) => {
+    const next = { ...state, scroll: list.current?.scrollTop ?? state.scroll, ...patch }
+    reading.set(scopeId, next)
+    setState(next)
+  }
+  const update = (patch: Partial<Reading>) => save({ ...patch, scroll: 0, selected: null })
+  useLayoutEffect(() => {
+    if (loaded && list.current) list.current.scrollTop = state.scroll
+  }, [loaded, state.scroll, scope, search, includeDeadbeef])
+  const [preview, setPreview] = useState<RecordRow | null>(null)
+  const [isBusy, setBusy] = useState(false)
+  const [pendingConfirm, setPendingConfirm] = useState<{ taskDir: string; mode: ArchiveMode } | null>(null)
   const [notice, setNotice] = useState<PanelNotice | null>(null)
-
-  const abortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      abortRef.current?.abort()
-    }
+    return () => { mountedRef.current = false }
   }, [])
 
-  const chat = useChat(snapshot => snapshot)
-  const citedNames = useMemo(
-    () => extractSessionCitedRecordNames(chat, effectiveContextDir, cwd),
-    [chat, effectiveContextDir, cwd],
-  )
-
-  const refresh = useCallback(async (): Promise<void> => {
-    if (!eligible) return
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-    setLoading(true)
-    setLoadError(null)
-    try {
-      const data = await postContextRecordsRoute(
-        doFetch,
-        { action: 'list', sessionId, scope: 'all', includeDeadbeef: true },
-        controller.signal,
-        t('recordsLoadFailed'),
-      )
-      if (!mountedRef.current || controller.signal.aborted) return
-      if (data.ok !== true || !Array.isArray(data.records)) {
-        setLoadError(typeof data.message === 'string' ? data.message : t('recordsLoadFailed'))
-        return
-      }
-      const nextRows = data.records.filter(isSidebarRecordRow)
-      setRecords(nextRows)
-      if (typeof data.rootDir === 'string') setRootDir(data.rootDir)
-      const eff = data.effective as { readonly contextDir?: unknown; readonly archiveRootDir?: unknown; readonly placeholderByDefault?: unknown } | undefined
-      if (eff && typeof eff.contextDir === 'string') {
-        setEffectiveContextDir(eff.contextDir)
-        onEffectiveConfig?.({
-          workspaceId: workspace?.workspaceId,
-          sessionId,
-          contextDir: eff.contextDir,
-          ...(typeof eff.archiveRootDir === 'string' ? { archiveRootDir: eff.archiveRootDir } : {}),
-          ...(typeof eff.placeholderByDefault === 'boolean' ? { placeholderByDefault: eff.placeholderByDefault } : {}),
-        })
-      } else if (typeof data.contextDir === 'string') {
-        setEffectiveContextDir(data.contextDir)
-      }
-      setLoaded(true)
-    } catch (error) {
-      if (!mountedRef.current || controller.signal.aborted) return
-      setLoadError(error instanceof Error && error.message.trim() !== '' ? error.message : t('recordsLoadFailed'))
-    } finally {
-      if (mountedRef.current && abortRef.current === controller) {
-        abortRef.current = null
-        setLoading(false)
-      }
-    }
-  }, [eligible, doFetch, sessionId, t, onEffectiveConfig, workspace?.workspaceId])
-
-  useEffect(() => {
-    if (!eligible || !visible || loaded || loading) return
-    void refresh()
-  }, [eligible, visible, loaded, loading, refresh])
-
-  useEffect(() => {
-    if (!eligible) return undefined
-    return tabInfo.tab.actions.bindCommands({ refresh: () => { void refresh() } })
-  }, [eligible, tabInfo.tab.actions, refresh])
-
-  const openFile = useCallback((relOrAbsPath: string): void => {
-    const base = rootDir !== '' ? rootDir : (cwd ?? '')
-    if (base === '') return
-    const address = fileAddressFor(sessionId, base, relOrAbsPath)
-    if (sidebarRightTabs.candidates(address).length === 0) return
-    tabInfo.tab.actions.openResource(address, { preferNewPane: true })
-  }, [rootDir, cwd, sessionId, sidebarRightTabs, tabInfo.tab.actions])
-
-  const runHandoff = useCallback(async (task: string, archiveSource: boolean): Promise<boolean> => {
-    const activeLocale = readActiveLocale(locale)
+  const citedNames = useMemo(() => extractSessionCitedRecordNames(chat, listing?.contextDir ?? '', cwd ?? listing?.rootDir),
+    [chat, listing?.contextDir, cwd, listing?.rootDir])
+  const address = (path: string) => sessionId && listing ? fileAddressFor(sessionId, listing.rootDir, path) : ''
+  const canOpenFile = (path: string) => Boolean(address(path)) && candidates(address(path)).length > 0
+  const openFile = (path: string) => {
+    if (view.kind === 'session' && canOpenFile(path)) view.info.tab.actions.openResource(address(path), { preferNewPane: true })
+  }
+  async function runHandoff(task: string, archiveSource: boolean) {
     const data = await postContextRecordsRoute(
       doFetch,
-      { action: 'handoff', sessionId, task, ...(activeLocale !== undefined ? { locale: activeLocale } : {}) },
-      new AbortController().signal,
+      { action: 'handoff', ...route, task, locale: view.locale },
+      signal,
       t('recordsLoadFailed'),
     )
+    if (!mountedRef.current) return
     if (data.ok !== true) {
       setNotice({
         tone: 'error',
@@ -626,124 +579,72 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
           ? t('recordNotFound', { task })
           : (typeof data.message === 'string' ? data.message : t('recordsLoadFailed')),
       })
-      return false
+      return
     }
     const targets = Array.isArray(data.targets) ? data.targets.filter(isMatchedTarget) : []
     if (targets.length === 0) {
       setNotice({ tone: 'error', text: t('recordEmptyTargets') })
-      return false
-    }
-    const ok = await continueFromContext({
-      sourceSessionId: sessionId,
-      targets,
-      openingText: typeof data.openingText === 'string' ? data.openingText : '',
-      archiveSource,
-      continueFailedText: t('continueFailed'),
-      archiveFailedText: t('archiveFailed'),
-    })
-    if (!ok) setNotice({ tone: 'error', text: t('continueFailed') })
-    return ok
-  }, [locale, doFetch, sessionId, t, continueFromContext])
-
-  const performArchive = useCallback(async (record: SidebarRecordRow, mode: ArchiveMode, dropScratch: boolean): Promise<void> => {
-    setBusyRecord(record.name)
-    setPendingConfirm(null)
-    try {
-      const data = await postContextRecordsRoute(
-        doFetch,
-        {
-          action: 'archive',
-          sessionId,
-          task: record.name,
-          ...(dropScratch ? { dropScratch: true } : {}),
-          ...(mode === 'establish' ? { establish: true } : {}),
-          ...(mode === 'forcePlaceholder' ? { forcePlaceholder: true } : {}),
-        },
-        new AbortController().signal,
-        t('sidebarMutationFailed'),
-      )
-      if (!mountedRef.current) return
-      if (data.ok !== true) {
-        setNotice({
-          tone: 'error',
-          text: typeof data.message === 'string' ? data.message : t('sidebarMutationFailed'),
-        })
-        return
-      }
-      const refs = parseExternalRefs(data.externalReferences)
-      setNotice({
-        tone: refs.length > 0 ? 'warning' : 'info',
-        text: t('sidebarArchivedNotice', { name: record.name }),
-        ...(refs.length > 0 ? { refs } : {}),
-      })
-      await refresh()
-    } catch (error) {
-      if (!mountedRef.current) return
-      setNotice({
-        tone: 'error',
-        text: error instanceof Error && error.message.trim() !== '' ? error.message : t('sidebarMutationFailed'),
-      })
-    } finally {
-      if (mountedRef.current) setBusyRecord(null)
-    }
-  }, [doFetch, sessionId, t, refresh])
-
-  const performRestore = useCallback(async (
-    record: SidebarRecordRow,
-    options: { readonly continueAfter: boolean; readonly archiveSource: boolean },
-  ): Promise<void> => {
-    setBusyRecord(record.name)
-    try {
-      const data = await postContextRecordsRoute(
-        doFetch,
-        { action: 'restore', sessionId, task: record.taskDir },
-        new AbortController().signal,
-        t('sidebarMutationFailed'),
-      )
-      if (!mountedRef.current) return
-      if (data.ok !== true) {
-        setNotice({
-          tone: 'error',
-          text: typeof data.message === 'string' ? data.message : t('sidebarMutationFailed'),
-        })
-        return
-      }
-      const refs = parseExternalRefs(data.externalReferences)
-      const restoredName = typeof data.name === 'string' ? data.name : record.name
-      setNotice({
-        tone: refs.length > 0 ? 'warning' : 'info',
-        text: t('sidebarRestoredNotice', { name: restoredName }),
-        ...(refs.length > 0 ? { refs } : {}),
-      })
-      await refresh()
-      if (options.continueAfter && mountedRef.current) {
-        await runHandoff(restoredName, options.archiveSource)
-      }
-    } catch (error) {
-      if (!mountedRef.current) return
-      setNotice({
-        tone: 'error',
-        text: error instanceof Error && error.message.trim() !== '' ? error.message : t('sidebarMutationFailed'),
-      })
-    } finally {
-      if (mountedRef.current) setBusyRecord(null)
-    }
-  }, [doFetch, sessionId, t, refresh, runHandoff])
-
-  const requestArchive = useCallback((record: SidebarRecordRow, mode: ArchiveMode): void => {
-    if (record.scratchEntries > 0) {
-      setPendingConfirm({ name: record.name, mode })
       return
     }
-    void performArchive(record, mode, false)
-  }, [performArchive])
+    const ok = await continueFromContext({
+      ...(target.kind === 'workspace'
+        ? { workspaceId: target.workspaceId }
+        : { sourceSessionId: target.sessionId, archiveSource, archiveFailedText: t('archiveFailed') }),
+      targets,
+      openingText: typeof data.openingText === 'string' ? data.openingText : '',
+      continueFailedText: t('continueFailed'),
+    })
+    if (!ok) setNotice({ tone: 'error', text: t('continueFailed') })
+  }
 
-  if (!eligible) {
-    return (
-      <div className="dsh-fbcc-panel" data-dsh-fbcc-panel="">
-        <p className="dsh-fbcc-panel-empty">{t('sidebarUnavailable')}</p>
-      </div>
-    )
+  type RecordAction =
+    | { action: 'archive'; mode: ArchiveMode; dropScratch: boolean }
+    | { action: 'restore'; continueAfter: boolean; archiveSource: boolean }
+    | { action: 'handoff'; archiveSource: boolean }
+
+  async function run(record: RecordRow, command: RecordAction) {
+    if (isBusy) return
+    setBusy(true)
+    setPendingConfirm(null)
+    try {
+      if (command.action === 'handoff') {
+        await runHandoff(record.taskDir, command.archiveSource)
+        return
+      }
+      const body = command.action === 'restore'
+        ? { action: 'restore', task: record.taskDir }
+        : {
+            action: 'archive', task: record.taskDir,
+            ...(command.dropScratch ? { dropScratch: true } : {}),
+            ...(command.mode === 'establish' ? { establish: true } : {}),
+            ...(command.mode === 'forcePlaceholder' ? { forcePlaceholder: true } : {}),
+          }
+      const data = await postContextRecordsRoute(doFetch, { ...route, ...body }, signal, t('sidebarMutationFailed'))
+      if (data.ok !== true) throw new Error(typeof data.message === 'string' ? data.message : t('sidebarMutationFailed'))
+      // A write can finish after switching views. Invalidate the shared entry even if this card is gone.
+      cache.invalidate(scopeId, key)
+      if (!mountedRef.current) return
+      const refs = parseExternalRefs(data.externalReferences)
+      const name = typeof data.name === 'string' ? data.name : record.name
+      setNotice({
+        tone: refs.length > 0 ? 'warning' : 'info',
+        text: t(command.action === 'archive' ? 'sidebarArchivedNotice' : 'sidebarRestoredNotice', { name }),
+        refs,
+      })
+      if (command.action === 'restore' && command.continueAfter) {
+        await runHandoff(typeof data.destination === 'string' ? data.destination : name, command.archiveSource)
+      }
+    } catch (error) {
+      if (!mountedRef.current || signal.aborted) return
+      setNotice({ tone: 'error', text: error instanceof Error ? error.message : t('sidebarMutationFailed') })
+    } finally {
+      if (mountedRef.current) setBusy(false)
+    }
+  }
+
+  function requestArchive(record: RecordRow, mode: ArchiveMode) {
+    if (record.scratchEntries > 0) setPendingConfirm({ taskDir: record.taskDir, mode })
+    else void run(record, { action: 'archive', mode, dropScratch: false })
   }
 
   const activeRows = records.filter(row => row.state === 'active')
@@ -751,7 +652,7 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
     row.state === 'archived' && (includeDeadbeef || row.archiveBucket !== 'deadbeef')
   ))
   const needle = search.trim().toLowerCase()
-  const matchesSearch = (row: SidebarRecordRow): boolean => {
+  const matchesSearch = (row: RecordRow): boolean => {
     if (needle === '') return true
     return row.title.toLowerCase().includes(needle)
       || row.name.toLowerCase().includes(needle)
@@ -769,32 +670,34 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
     : [...archivedRows].sort((a, b) => b.name.localeCompare(a.name))
   ).filter(matchesSearch)
 
-  const canOpenFile = (relOrAbsPath: string): boolean => {
-    const base = rootDir !== '' ? rootDir : (cwd ?? '')
-    if (base === '') return false
-    return sidebarRightTabs.candidates(fileAddressFor(sessionId, base, relOrAbsPath)).length > 0
-  }
-
   return (
-    <div className="dsh-fbcc-panel" data-dsh-fbcc-panel="">
+    <div className="dsh-fbcc-panel" data-dsh-fbcc-panel="" data-global={target.kind === 'workspace' || undefined}>
+      <div className="dsh-fbcc-panel-heading">
+        {viewJump ? <Tooltip label={viewJump.title} side="bottom">
+          <Button data-dsh-fbcc-jump="" variant="ghost" size="sm" onClick={viewJump.onJump} aria-label={viewJump.label}>
+            {viewJump.direction === 'up-left' && '↖ '}{t('sidebarTabTitle')}{viewJump.direction === 'down-right' && ' ↘'}
+          </Button>
+        </Tooltip> : <span>{t('sidebarTabTitle')}</span>}
+      </div>
       <div className="dsh-fbcc-panel-toolbar">
         <SegmentedControl<TabScope>
           id={segmentId}
           className="dsh-fbcc-panel-segment"
           label={t('sidebarSegmentLabel')}
           value={scope}
-          onChange={next => { setScope(next); setPendingConfirm(null) }}
+          onChange={next => { update({ scope: next }); setPendingConfirm(null) }}
           options={[
             { value: 'active', label: t('sidebarTabActive', { n: activeRows.length }) },
             { value: 'archived', label: t('sidebarTabArchived', { n: archivedRows.length }) },
           ]}
         />
-        <Tooltip label={t('sidebarRefresh')} side="bottom">
+        <Tooltip label={t('sidebarRefresh')} shortcutKeys={view.refreshShortcut?.keys} side="bottom">
           <Button
             variant="ghost"
             size="sm"
             className="dsh-fbcc-panel-refresh"
             aria-label={t('sidebarRefresh')}
+            aria-keyshortcuts={view.refreshShortcut?.aria}
             disabled={loading}
             icon={<IconRefreshOutlineRegular size={16} />}
             onClick={() => { void refresh() }}
@@ -808,14 +711,14 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
         value={search}
         placeholder={t('pickerPlaceholder')}
         aria-label={t('pickerPlaceholder')}
-        onChange={event => { setSearch(event.target.value) }}
+        onChange={event => update({ search: event.target.value })}
       />
 
       {scope === 'archived' && (
         <Checkbox
           className="dsh-fbcc-panel-deadbeef-toggle"
           checked={includeDeadbeef}
-          onChange={setIncludeDeadbeef}
+          onChange={value => update({ includeDeadbeef: value })}
           label={t('sidebarIncludeDeadbeef')}
         />
       )}
@@ -838,13 +741,13 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
             <>
               <span>{t('sidebarExternalRefsWarning', { n: notice.refs.length })}</span>
               <div className="dsh-fbcc-panel-refs">
-                {notice.refs.map(ref => (
+                {notice.refs.map(ref => !canOpenFile(ref.file)
+                  ? <span key={`${ref.file}:${ref.line}`}>{ref.file}:{ref.line}</span> : (
                   <button
                     key={`${ref.file}:${ref.line}`}
                     type="button"
                     className="dsh-fbcc-panel-ref-btn"
                     data-dsh-fbcc-ref-link=""
-                    disabled={!canOpenFile(ref.file)}
                     onClick={() => { openFile(ref.file) }}
                   >
                     {ref.file}:{ref.line}
@@ -859,11 +762,13 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
       {loadError !== null && (
         <div className="dsh-fbcc-panel-notice" data-tone="error" role="alert">
           <span>{loadError}</span>
+          <Button size="sm" variant="outline" onClick={refresh}>{t('retry')}</Button>
         </div>
       )}
 
-      <div className="dsh-fbcc-panel-list" data-dsh-fbcc-list="">
-        {loading && !loaded ? (
+      <div className="dsh-fbcc-panel-list" data-dsh-fbcc-list="" ref={list}
+        onScroll={event => reading.set(scopeId, { ...state, scroll: event.currentTarget.scrollTop })}>
+        {!loaded && loadError !== null ? null : !loaded ? (
           <p className="dsh-fbcc-panel-empty">{t('sidebarLoading')}</p>
         ) : shownRows.length === 0 ? (
           <p className="dsh-fbcc-panel-empty">
@@ -875,15 +780,15 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
           </p>
         ) : shownRows.map((record) => {
           const isCurrent = record.state === 'active' && citedNames.has(record.name)
-          const isBusy = busyRecord === record.name
-          const confirm = pendingConfirm?.name === record.name ? pendingConfirm : null
-          const readmeOpenable = record.readmePath !== undefined && canOpenFile(record.readmePath)
+          const confirm = pendingConfirm?.taskDir === record.taskDir ? pendingConfirm : null
+          const readmeOpenable = record.readmePath !== undefined && (target.kind === 'workspace' || canOpenFile(record.readmePath))
           const isDeadbeef = record.state === 'archived' && record.archiveBucket === 'deadbeef'
           return (
             <article
               key={`${record.state}:${record.taskDir}`}
               className="dsh-fbcc-record-card"
               data-dsh-fbcc-record={record.name}
+              data-selected={selected === record.taskDir || undefined}
               data-current={isCurrent ? 'true' : undefined}
             >
               <div className="dsh-fbcc-record-head">
@@ -893,7 +798,11 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
                   data-dsh-fbcc-record-open=""
                   disabled={!readmeOpenable}
                   title={readmeOpenable ? t('sidebarOpenReadme', { file: record.readmePath! }) : undefined}
-                  onClick={() => { if (record.readmePath !== undefined) openFile(record.readmePath) }}
+                  onClick={() => {
+                    save({ selected: record.taskDir })
+                    if (target.kind === 'workspace') setPreview(record)
+                    else if (record.readmePath !== undefined) openFile(record.readmePath)
+                  }}
                 >
                   {record.title}
                 </button>
@@ -922,7 +831,7 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
                       size="sm"
                       className="dsh-fbcc-action-btn"
                       disabled={isBusy}
-                      onClick={() => { void performArchive(record, confirm.mode, true) }}
+                      onClick={() => { void run(record, { action: 'archive', mode: confirm.mode, dropScratch: true }) }}
                     >
                       {t('sidebarConfirmArchiveBtn')}
                     </Button>
@@ -943,8 +852,8 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
                     variant="outline"
                     size="sm"
                     className="dsh-fbcc-action-btn"
-                    disabled={isBusy}
-                    onClick={event => { void runHandoff(record.name, shouldArchiveOnClick(event, canArchive)) }}
+                    disabled={isBusy || !canCreate}
+                    onClick={event => { void run(record, { action: 'handoff', archiveSource: shouldArchiveOnClick(event, canArchive) }) }}
                   >
                     {t('sidebarActionContinue')}
                   </Button>
@@ -1008,10 +917,10 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
                     variant="primary"
                     size="sm"
                     className="dsh-fbcc-action-btn"
-                    disabled={isBusy}
+                    disabled={isBusy || !canCreate}
                     onClick={event => {
-                      void performRestore(record, {
-                        continueAfter: true,
+                      void run(record, {
+                        action: 'restore', continueAfter: true,
                         archiveSource: shouldArchiveOnClick(event, canArchive),
                       })
                     }}
@@ -1024,7 +933,7 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
                     className="dsh-fbcc-action-btn"
                     disabled={isBusy}
                     onClick={() => {
-                      void performRestore(record, { continueAfter: false, archiveSource: false })
+                      void run(record, { action: 'restore', continueAfter: false, archiveSource: false })
                     }}
                   >
                     {t('sidebarActionRestore')}
@@ -1034,8 +943,8 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
                       variant="ghost"
                       size="sm"
                       className="dsh-fbcc-action-btn"
-                      disabled={isBusy}
-                      onClick={event => { void runHandoff(record.taskDir, shouldArchiveOnClick(event, canArchive)) }}
+                      disabled={isBusy || !canCreate}
+                      onClick={event => { void run(record, { action: 'handoff', archiveSource: shouldArchiveOnClick(event, canArchive) }) }}
                     >
                       {t('sidebarActionReadonlyContinue')}
                     </Button>
@@ -1046,95 +955,10 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
           )
         })}
       </div>
+      {preview !== null && target.kind === 'workspace' && (
+        <Preview key={preview.taskDir} workspaceId={target.workspaceId} record={preview}
+          doFetch={doFetch} signal={signal} t={t} onClose={() => setPreview(null)} />
+      )}
     </div>
   )
-}
-
-export interface RegisterRecordsSidebarDeps {
-  readonly locale: Pick<LocaleRuntime, 'bind'> & ActiveLocaleReader
-  readonly slots: Context['slots']
-  readonly sidebarRightTabs: Pick<Context['sidebarRightTabs'], 'register' | 'candidates'>
-  readonly effect: Context['effect']
-  readonly continueFromContext: ReturnType<typeof createContinueFromContextAction>
-  readonly getDefaultContextDir: (workspaceId: string | undefined, sessionId: SessionId) => string
-  readonly onEffectiveConfig?: (update: EffectiveConfigUpdate) => void
-  readonly fetchImpl?: TransportFetch
-}
-
-/** Register the right-sidebar tab type, guide card, body, and live localized title. */
-export function registerRecordsSidebar(deps: RegisterRecordsSidebarDeps): void {
-  const t = deps.locale.bind(namespace)
-  const definition: SidebarRightTabDefinition = {
-    id: SIDEBAR_TAB_ID,
-    kind: SIDEBAR_TAB_KIND,
-    title: () => t('sidebarTabTitle'),
-    guide: [{
-      id: SIDEBAR_GUIDE_ID,
-      order: SIDEBAR_GUIDE_ORDER,
-      commandId: SIDEBAR_SHORTCUT_ID as ShortcutCommandId,
-      title: () => t('sidebarTabTitle'),
-      description: () => t('sidebarGuideDesc'),
-      icon: ContextContinueIcon,
-    }],
-  }
-
-  deps.effect(() => deps.sidebarRightTabs.register(definition), `${ENTRY_ID}: sidebar tab type`)
-
-  const injected: SidebarTabInjected = {
-    locale: deps.locale,
-    sidebarRightTabs: deps.sidebarRightTabs,
-    continueFromContext: deps.continueFromContext,
-    getDefaultContextDir: deps.getDefaultContextDir,
-    onEffectiveConfig: deps.onEffectiveConfig,
-    fetchImpl: deps.fetchImpl,
-  }
-
-  deps.effect(() => deps.slots.inject('sidebar.right.pane.tab', () => deps.slots.register({
-    name: 'sidebar.right.pane.tab',
-    key: SIDEBAR_TAB_ID,
-    locale: namespace,
-    inject: () => injected,
-  }, RecordsSidebarTab as never)), `${ENTRY_ID}: sidebar tab body`)
-
-  deps.effect(() => deps.slots.inject('sidebar.right.pane.tab.title', () => deps.slots.register({
-    name: 'sidebar.right.pane.tab.title',
-    key: SIDEBAR_TAB_ID,
-    locale: namespace,
-  }, RecordsSidebarTitle as never)), `${ENTRY_ID}: sidebar tab title`)
-}
-
-/** Register the default-unbound toggle shortcut for the right-sidebar context records view. */
-export function registerRecordsSidebarShortcut(deps: {
-  readonly locale: Pick<LocaleRuntime, 'bind'>
-  readonly shortcuts: Pick<Shortcuts, 'register'>
-  readonly sidebarRight: Pick<Context['sidebarRight'], 'mounted' | 'active' | 'isExpanded' | 'toggleExpanded' | 'openTab'>
-  readonly sessions: Pick<ISessions, 'subagentAddress'>
-  readonly effect: Context['effect']
-}): void {
-  const t = deps.locale.bind(namespace)
-  deps.effect(() => deps.shortcuts.register({
-    id: SIDEBAR_SHORTCUT_ID as ShortcutCommandId,
-    label: () => t('sidebarToggleShortcut'),
-    aliases: ['context records', 'tasks', 'archive'],
-    defaults: {},
-    regions: ['page', 'editable', 'terminal'],
-    modals: [],
-    resolve: () => {
-      const mounted = deps.sidebarRight.mounted.getSnapshot()
-      if (mounted === undefined || deps.sessions.subagentAddress(mounted) !== undefined) {
-        return { status: 'blocked', reason: t('sidebarUnavailable') }
-      }
-      return {
-        status: 'handled',
-        run: () => {
-          const active = deps.sidebarRight.active()
-          if (deps.sidebarRight.isExpanded() && active?.kind === SIDEBAR_TAB_KIND) {
-            deps.sidebarRight.toggleExpanded()
-          } else {
-            deps.sidebarRight.openTab(SIDEBAR_TAB_KIND)
-          }
-        },
-      }
-    },
-  }), `${ENTRY_ID}: sidebar shortcut`)
 }

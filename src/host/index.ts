@@ -7,8 +7,7 @@
  * `client.js`, registers one system-prompt section for root conversations
  * (skipped for subagents), exposes the root-agent `context_records` lifecycle
  * tool, and serves an owner-authenticated fetch route for reply path
- * verification, workspace path settings, and the right-sidebar Context records
- * view.
+ * verification, workspace path settings, and both Context records views.
  */
 
 import type { Context, Volatile } from '@deepseek-ai/cordis'

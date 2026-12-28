@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -19,6 +19,13 @@ const makeVolatile = <T,>(initial: T) => {
 interface MockRoute {
   readonly path: string
   readonly fetch: (request: Request) => Promise<Response>
+}
+
+async function post(target: MockRoute, body: unknown) {
+  const res = await target.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }))
+  return { status: res.status, json: await res.json() as Record<string, unknown> }
 }
 
 interface MockToolRegistry {
@@ -45,6 +52,7 @@ function createMockHost(opts: {
   const approvalReasons: string[] = []
   const cleanups: (() => void)[] = []
   let ensureCalls = 0
+  let resolvedSessions = 0
 
   const session = { id: 'session-1', header: { id: 'session-1', cwd: opts.sessionCwd, origin: opts.sessionOrigin ?? 'user' } }
   const agent = { session }
@@ -55,7 +63,10 @@ function createMockHost(opts: {
       ensure: async () => { ensureCalls += 1; return opts.sessionCwd },
       host: () => opts.remoteHost,
     },
-    sessionController: { resolveAgent: async (id: string) => (id === 'session-1' ? { agent } : { error: 'missing' }) },
+    sessionController: { resolveAgent: async (id: string) => {
+      resolvedSessions += 1
+      return id === 'session-1' ? { agent } : { error: 'missing' }
+    } },
     ...(opts.workspaces !== undefined ? {
       workspaceRegistry: {
         get: (id: string) => (Object.hasOwn(wsMap, id) ? { id, defaultEnvironmentId: `env:${id}` } : undefined),
@@ -108,6 +119,7 @@ function createMockHost(opts: {
     ctx: ctx as unknown as Context,
     agent, sections, emitted, autoConfigured, toolRegistries, routes, approvalCalls, approvalReasons,
     getEnsureCalls: () => ensureCalls,
+    getResolvedSessions: () => resolvedSessions,
     fire: (event: string) => { for (const fn of [...(listeners.get(event) ?? [])]) fn() },
     dispose: () => { for (const fn of cleanups.reverse()) fn() },
   }
@@ -250,12 +262,6 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     const host = createMockHost({ sessionCwd: root })
     apply(host.ctx, {})
     const route = host.routes.find(item => item.path === RECORDS_API_PATH)!
-    const post = async (target: MockRoute, body: unknown) => {
-      const res = await target.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      }))
-      return { status: res.status, json: await res.json() as Record<string, unknown> }
-    }
 
     const listRes = await post(route, { action: 'list', sessionId: 'session-1' })
     assert.ok(listRes.status === 200 && (listRes.json.records as unknown[]).length === 1 && listRes.json.archiveDir === 'archive/records' && host.getEnsureCalls() === 1)
@@ -275,7 +281,7 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     const routeAfterArchive = await post(route, { action: 'list', sessionId: 'session-1' })
     assert.equal(routeAfterArchive.status, 200)
     assert.deepEqual(routeAfterArchive.json.records, [])
-    assert.equal(routeAfterArchive.json.rootDir, root)
+    assert.equal(routeAfterArchive.json.rootDir, realpathSync(root))
     assert.equal((routeAfterArchive.json.effective as { contextDir: string }).contextDir, 'records')
     const routeAll = await post(route, { action: 'list', sessionId: 'session-1', scope: 'all', includeDeadbeef: true })
     assert.equal(routeAll.status, 200)
@@ -286,7 +292,7 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     // session-config-get returns effective config for standalone cwd sessions.
     const sessionCfg = await post(route, { action: 'session-config-get', sessionId: 'session-1' })
     assert.equal(sessionCfg.status, 200)
-    assert.equal(sessionCfg.json.rootDir, root)
+    assert.equal(sessionCfg.json.rootDir, realpathSync(root))
     assert.equal((sessionCfg.json.effective as { contextDir: string }).contextDir, 'records')
     assert.equal((await post(route, { action: 'session-config-get', sessionId: 'session-1', extra: 1 })).status, 400)
 
@@ -363,6 +369,106 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
   }
 })
 
+test('workspace records use the selected environment without resolving an agent, including archived handoff and restore', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'fbcc-global-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const host = createMockHost({ workspaces: { selected: root } })
+  apply(host.ctx, {})
+  t.after(host.dispose)
+  const run = (action: string, args = {}) => post(host.routes[0]!, { workspaceId: 'selected', action, ...args })
+  const task = 'notes/2026-12-28-demo'
+  mkdirSync(join(root, task), { recursive: true })
+  writeFileSync(join(root, task, 'README.md'), '# Demo')
+  const changed = await run('workspace-config-set', { patch: { contextDir: 'notes', archiveRootDir: 'past' } })
+  assert.equal(changed.json.rootDir, realpathSync(root))
+  const config = await run('workspace-config-get')
+  const listed = await run('list', { scope: 'all', includeDeadbeef: true })
+  assert.equal(config.json.rootDir, changed.json.rootDir)
+  assert.equal(listed.json.rootDir, changed.json.rootDir)
+  assert.deepEqual(listed.json.effective, config.json.effective)
+  assert.deepEqual((listed.json.records as { taskDir: string }[]).map(row => row.taskDir), [task])
+  const preview = await run('preview', { task })
+  assert.deepEqual(preview.json, { ok: true, action: 'preview', text: '# Demo', truncated: false })
+  const archived = await run('archive', { task })
+  assert.equal(archived.json.destination, 'past/notes/2026/2026-12-28-demo')
+  const fromArchive = { task: archived.json.destination }
+  assert.equal((await run('preview', fromArchive)).json.text, '# Demo')
+  const handoff = await run('handoff', fromArchive)
+  assert.equal((handoff.json.targets as { path: string }[])[0]?.path, `${root}/${archived.json.destination}/`)
+  assert.equal((await run('restore', fromArchive)).json.destination, task)
+  assert.equal(host.getResolvedSessions(), 0)
+  assert.equal(host.getEnsureCalls(), 0)
+})
+
+test('records reject ambiguous scopes, cross-scope options and paths outside the registered local root', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'fbcc-isolation-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const selected = join(root, 'workspace')
+  mkdirSync(selected)
+  const task = 'tasks/2026-12-28-demo'
+  mkdirSync(join(root, task), { recursive: true })
+  writeFileSync(join(root, task, 'README.md'), 'private')
+  const host = createMockHost({ workspaces: { selected }, remoteHost: { id: 'ssh', cwd: root } })
+  apply(host.ctx, {})
+  t.after(host.dispose)
+  const route = host.routes[0]!
+  const workspaceId = 'selected'
+  const sessionId = 'session-1'
+  for (const request of [
+    { action: 'list' }, { action: 'list', workspaceId: '' }, { action: 'list', workspaceId, sessionId },
+    { action: 'archive', workspaceId, sessionId: null, task }, { action: 'list', workspaceId, rootDir: root },
+    { action: 'session-config-get', workspaceId }, { action: 'workspace-config-set', sessionId, reset: true },
+    { action: 'preview', sessionId, task }, { action: 'preview', workspaceId, task, path: 'README.md' },
+    { action: 'handoff', workspaceId, task, contextDir: root },
+  ]) {
+    const rejected = await post(route, request)
+    assert.equal(rejected.status, 400, JSON.stringify(request))
+    assert.equal(rejected.json.reason, 'invalid')
+  }
+  assert.equal(host.getResolvedSessions(), 0)
+  assert.equal((await post(route, { action: 'list', sessionId })).json.reason, 'non-local-host')
+  assert.equal((await post(route, { action: 'list', workspaceId: 'unknown' })).json.reason, 'not-found')
+  assert.equal((await post(route, { action: 'preview', workspaceId, task: `../${task}` })).json.reason, 'outside-context')
+  symlinkSync(join(root, 'tasks'), join(selected, 'tasks'), 'dir')
+  for (const action of ['list', 'preview', 'handoff', 'archive']) {
+    const rejected = await post(route, { action, workspaceId, ...(action === 'list' ? {} : { task }) })
+    assert.equal(rejected.json.reason, 'outside-context', action)
+    assert.equal(rejected.json.text, undefined)
+  }
+  assert.equal(readFileSync(join(root, task, 'README.md'), 'utf8'), 'private')
+  assert.ok(!existsSync(join(selected, 'archive')))
+  symlinkSync(root, join(selected, '.dsh'), 'dir')
+  const set = await post(route, { action: 'workspace-config-set', workspaceId, patch: { contextDir: 'new' } })
+  assert.equal(set.json.reason, 'outside-context')
+  assert.ok(!existsSync(join(root, 'context-continuation.json')))
+})
+
+test('workspace previews read bounded UTF-8 only from regular record READMEs, including discards', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'fbcc-preview-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const host = createMockHost({ workspaces: { selected: root } })
+  apply(host.ctx, {})
+  t.after(host.dispose)
+  const preview = (task: string) => post(host.routes[0]!, { action: 'preview', workspaceId: 'selected', task })
+  const task = 'archive/tasks/deadbeef/2026-12-28-demo'
+  mkdirSync(join(root, task), { recursive: true })
+  const prefix = 'a'.repeat(256 * 1024 - 1)
+  writeFileSync(join(root, task, 'README.md'), `${prefix}字`)
+  const result = await preview(task)
+  assert.equal(result.json.truncated, true)
+  assert.equal(result.json.text, prefix)
+  const linked = 'tasks/2026-12-28-linked'
+  mkdirSync(join(root, linked), { recursive: true })
+  symlinkSync(join(root, task, 'README.md'), join(root, linked, 'README.md'))
+  symlinkSync(join(root, task), join(root, 'tasks/2026-12-28-alias'), 'dir')
+  for (const path of [linked, 'tasks/2026-12-28-alias', 'tasks/_template', `/${task}`, `tasks/../${task}`]) {
+    const rejected = await preview(path)
+    assert.equal(rejected.json.reason, 'outside-context', path)
+    assert.equal(rejected.json.text, undefined)
+  }
+  assert.equal((await preview('tasks/2026-12-28-missing')).status, 404)
+})
+
 test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, handoff opening, and route writes', async () => {
   const wsConfigured = mkdtempSync(join(tmpdir(), 'fbcc-host-wscfg-a-'))
   const wsPlain = mkdtempSync(join(tmpdir(), 'fbcc-host-wscfg-b-'))
@@ -409,13 +515,7 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
 
     // Route handoff settles openingText directly (without workspaceOpening); workspace-config-get/set validates strictly and emits system-prompt/change.
     const route = host.routes.find(item => item.path === RECORDS_API_PATH)!
-    const post = async (body: unknown) => {
-      const res = await route.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      }))
-      return { status: res.status, json: await res.json() as Record<string, unknown> }
-    }
-    const handoff = await post({ action: 'handoff', sessionId: 'session-1', task: 'demo', locale: 'en' })
+    const handoff = await post(route, { action: 'handoff', sessionId: 'session-1', task: 'demo', locale: 'en' })
     assert.equal(handoff.status, 200)
     assert.equal(handoff.json.openingText, 'Pick up ws-records/')
     assert.equal('workspaceOpening' in handoff.json, false)
@@ -426,32 +526,26 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     const plainHost = createMockHost({ sessionCwd: wsPlain, sandboxMode: 'workspace-write' })
     apply(plainHost.ctx, { placeholderByDefault: false })
     const plainRoute = plainHost.routes.find(item => item.path === RECORDS_API_PATH)!
-    const postPlain = async (body: unknown) => {
-      const res = await plainRoute.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      }))
-      return { status: res.status, json: await res.json() as Record<string, unknown> }
-    }
-    const zhHandoff = await postPlain({ action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'zh' })
-    const enHandoff = await postPlain({ action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'en' })
+    const zhHandoff = await post(plainRoute, { action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'zh' })
+    const enHandoff = await post(plainRoute, { action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'en' })
     assert.equal(zhHandoff.status, 200)
     assert.equal(enHandoff.status, 200)
     assert.ok(String(zhHandoff.json.openingText).includes('先阅读上述上下文记录'))
     assert.ok(String(enHandoff.json.openingText).includes('Read the referenced context above'))
 
-    const getA = await post({ action: 'workspace-config-get', workspaceId: 'ws-a' })
+    const getA = await post(route, { action: 'workspace-config-get', workspaceId: 'ws-a' })
     assert.equal(getA.status, 200)
     assert.equal((getA.json.effective as { contextDir: string }).contextDir, 'ws-records')
     assert.equal((getA.json.effective as { archiveRootDir: string }).archiveRootDir, 'ws-archive')
-    assert.equal((await post({ action: 'workspace-config-get', workspaceId: 'missing' })).status, 404)
-    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { prompt: { mode: 'disabled' } } })).status, 400)
-    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { contextDir: '/abs' } })).status, 400)
-    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { archiveRootDir: '/abs' } })).status, 400)
-    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { contextDir: 'notes', archiveRootDir: 'notes/old' } })).status, 400)
-    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { contextDir: 'archive' } })).status, 400)
+    for (const patch of [
+      { prompt: { mode: 'disabled' } }, { contextDir: '/abs' }, { archiveRootDir: '/abs' },
+      { contextDir: 'notes', archiveRootDir: 'notes/old' }, { contextDir: 'archive' },
+    ]) {
+      assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: 'ws-b', patch })).status, 400)
+    }
 
     const emittedBefore = host.emitted.length
-    const setB = await post({
+    const setB = await post(route, {
       action: 'workspace-config-set',
       workspaceId: 'ws-b',
       patch: { contextDir: 'notes', archiveRootDir: 'old', placeholderByDefault: true, requireTemplate: true },
@@ -464,7 +558,7 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     )
     assert.equal((setB.json.effective as { archiveRootDir: string }).archiveRootDir, 'old')
 
-    const resetB = await post({ action: 'workspace-config-set', workspaceId: 'ws-b', reset: true })
+    const resetB = await post(route, { action: 'workspace-config-set', workspaceId: 'ws-b', reset: true })
     assert.equal(resetB.status, 200)
     assert.equal(existsSync(join(wsPlain, '.dsh', 'context-continuation.json')), false)
     assert.equal(host.emitted.length, emittedBefore + 2)

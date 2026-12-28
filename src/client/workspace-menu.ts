@@ -15,21 +15,17 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { createLazyTransportFetch, type TransportFetch } from '@miorin/dsh-http-bridge/client'
 import {
+  DEFAULT_ARCHIVE_DIR,
+  DEFAULT_CONTEXT_DIR,
   isEmptyWorkspaceContextConfig,
   parseWorkspaceContextConfig,
   type WorkspaceContextConfig,
   type WorkspaceContextPatch,
 } from '@miorin/file-based-context-continuation/core'
-import { ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
+import { ENTRY_ID } from '../lib/dsh.js'
 import { postContextRecordsRoute } from './continue.js'
 import { ContextContinueIcon } from './icon.js'
 import { namespace } from './locales.js'
-
-/** Live client mirror of the Host configuration fields needed before click-time verification. */
-export interface ConfigMirrorSnapshot {
-  readonly contextDir: string
-  readonly placeholderByDefault: boolean
-}
 
 const MENU_ORDER = 260
 const ICON_KEY = `${ENTRY_ID}.menu`
@@ -38,6 +34,8 @@ const ICON_KEY = `${ENTRY_ID}.menu`
 export interface WorkspaceConfigClient {
   readonly subscribe: (listener: () => void) => () => void
   readonly get: (workspaceId: string | undefined) => WorkspaceContextConfig | undefined
+  readonly recordsKey: (workspaceId: string) => string | null
+  readonly drop: (workspaceId: string) => void
   readonly load: (
     workspaceId: string,
     options?: { readonly fresh?: boolean; readonly signal?: AbortSignal },
@@ -48,6 +46,10 @@ export interface WorkspaceConfigClient {
     signal?: AbortSignal,
   ) => Promise<WorkspaceContextConfig>
   readonly prime: (workspaceIds: readonly string[]) => void
+}
+
+export function recordsKey(rootDir: string, config: Pick<WorkspaceContextConfig, 'contextDir' | 'archiveRootDir'>): string {
+  return JSON.stringify([rootDir, config.contextDir ?? DEFAULT_CONTEXT_DIR, config.archiveRootDir ?? DEFAULT_ARCHIVE_DIR])
 }
 
 function sameWorkspaceConfig(a: WorkspaceContextConfig | undefined, b: WorkspaceContextConfig): boolean {
@@ -73,6 +75,7 @@ export function createWorkspaceConfigClient(params: {
 }): WorkspaceConfigClient {
   const doFetch = createLazyTransportFetch(params.fetchImpl)
   const cache = new Map<string, WorkspaceContextConfig>()
+  const keys = new Map<string, string>()
   const inflight = new Map<string, Promise<WorkspaceContextConfig>>()
   const listeners = new Set<() => void>()
 
@@ -80,10 +83,13 @@ export function createWorkspaceConfigClient(params: {
     for (const listener of listeners) listener()
   }
 
-  const storeConfig = (workspaceId: string, raw: unknown): WorkspaceContextConfig => {
-    const parsed = parseWorkspaceContextConfig(raw)
+  const storeConfig = (workspaceId: string, data: Record<string, unknown>): WorkspaceContextConfig => {
+    const parsed = parseWorkspaceContextConfig(data.workspaceConfig)
     const prev = cache.get(workspaceId)
-    if (!sameWorkspaceConfig(prev, parsed)) {
+    const key = typeof data.rootDir === 'string' ? recordsKey(data.rootDir, parsed) : undefined
+    if (!sameWorkspaceConfig(prev, parsed) || keys.get(workspaceId) !== key) {
+      if (key !== undefined) keys.set(workspaceId, key)
+      else keys.delete(workspaceId)
       cache.set(workspaceId, parsed)
       emit()
     }
@@ -97,27 +103,26 @@ export function createWorkspaceConfigClient(params: {
     if (!options?.fresh) {
       const cached = cache.get(workspaceId)
       if (cached !== undefined) return cached
-      const pending = inflight.get(workspaceId)
-      if (pending !== undefined) return pending
     }
+    const pending = inflight.get(workspaceId)
+    if (pending !== undefined && !options?.signal) return pending
     const abort = options?.signal ? AbortSignal.any([options.signal, params.signal]) : params.signal
-    const promise = (async () => {
-      const data = await postContextRecordsRoute(
-        doFetch,
-        { action: 'workspace-config-get', workspaceId },
-        abort,
-        params.loadFailedText(),
-      )
+    const promise: Promise<WorkspaceContextConfig> = postContextRecordsRoute(
+      doFetch,
+      { action: 'workspace-config-get', workspaceId },
+      abort,
+      params.loadFailedText(),
+    ).then(data => {
       if (data.ok !== true) throw new Error(params.loadFailedText())
-      return storeConfig(workspaceId, data.workspaceConfig)
-    })()
-    if (!options?.fresh) {
-      inflight.set(workspaceId, promise)
-      promise.finally(() => {
-        if (inflight.get(workspaceId) === promise) inflight.delete(workspaceId)
-      }).catch(() => undefined)
+      if (inflight.get(workspaceId) !== promise) return cache.get(workspaceId) ?? parseWorkspaceContextConfig(data.workspaceConfig)
+      return storeConfig(workspaceId, data)
+    })
+    inflight.set(workspaceId, promise)
+    try {
+      return await promise
+    } finally {
+      if (inflight.get(workspaceId) === promise) inflight.delete(workspaceId)
     }
-    return promise
   }
 
   const update = async (
@@ -136,7 +141,8 @@ export function createWorkspaceConfigClient(params: {
       const message = typeof data.message === 'string' ? data.message : params.loadFailedText()
       throw new Error(message)
     }
-    return storeConfig(workspaceId, data.workspaceConfig)
+    inflight.delete(workspaceId)
+    return storeConfig(workspaceId, data)
   }
 
   return {
@@ -145,6 +151,12 @@ export function createWorkspaceConfigClient(params: {
       return () => { listeners.delete(listener) }
     },
     get: workspaceId => (workspaceId !== undefined ? cache.get(workspaceId) : undefined),
+    recordsKey: workspaceId => keys.get(workspaceId) ?? null,
+    drop(workspaceId) {
+      cache.delete(workspaceId)
+      keys.delete(workspaceId)
+      inflight.delete(workspaceId)
+    },
     load,
     update,
     prime(workspaceIds) {

@@ -16,6 +16,7 @@ import {
 import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { WorkbenchPreference } from '@miorin/dsh-atelier'
 import {
   KNOBS_PREVIEW_CLASS,
   KnobRow,
@@ -36,9 +37,11 @@ import {
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
+import { ContextContinueIcon } from './icon.js'
 
 export interface SettingsInjected {
   readonly form: ConfigForm<ContextContinuationConfig>
+  readonly preference: WorkbenchPreference
 }
 
 type SettingsProps = PluginConfigViewProps & InjectFace<SettingsInjected> & PropsLocale<typeof ENTRY_ID>
@@ -136,10 +139,9 @@ function TextareaKnobRow({
   )
 }
 
-function SettingsFormBody({ form, t }: {
-  readonly form: ConfigForm<ContextContinuationConfig>
-  readonly t: SettingsProps['t']
-}): ReactNode {
+function SettingsFormBody({ form, preference, t }: SettingsInjected & Pick<SettingsProps, 't'>): ReactNode {
+  const enabled = useSyncExternalStore(preference.subscribe, preference.getSnapshot)
+  const preferenceDescId = useId()
   const subscribe = useCallback((listener: () => void) => form.subscribe(listener), [form])
   const getSnapshot = useCallback(() => form.getSnapshot(), [form])
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
@@ -189,7 +191,16 @@ function SettingsFormBody({ form, t }: {
       heading={t('settingsTitle')}
       data-dsh-fbcc-settings=""
     >
-
+      <KnobRow
+        data-dsh-fbcc-workbench-switch=""
+        icon={<ContextContinueIcon size={16} />}
+        title={t('workbenchLabel')}
+        description={t('workbenchHint')}
+        descriptionId={preferenceDescId}
+        onTitleClick={() => preference.setEnabled(!enabled)}
+        control={<Switch checked={enabled} label={t('workbenchLabel')} describedBy={preferenceDescId}
+          onChange={next => preference.setEnabled(next)} />}
+      />
       <KnobRow
         aria-busy={placeholderField.busy || undefined}
         data-dsh-fbcc-placeholder-switch=""
@@ -261,5 +272,5 @@ function SettingsFormBody({ form, t }: {
 
 export function ContextContinuationSettings(props: SettingsProps): ReactNode {
   if (props.view !== 'page') return null
-  return <SettingsFormBody form={props.form} t={props.t} />
+  return <SettingsFormBody form={props.form} preference={props.preference} t={props.t} />
 }

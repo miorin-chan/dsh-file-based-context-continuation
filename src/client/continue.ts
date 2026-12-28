@@ -33,15 +33,19 @@ export function readActiveLocale(locale: ActiveLocaleReader | undefined): string
   return typeof active === 'string' && active.trim() !== '' ? active : undefined
 }
 
-export interface ContinueRequest {
-  readonly sourceSessionId: SessionId
+export type ContinueRequest = {
   readonly targets: readonly MatchedContextTarget[]
   readonly openingText?: string
-  readonly archiveSource: boolean
-  readonly resolveViaHost?: boolean
   readonly continueFailedText: string
-  readonly archiveFailedText: string
-}
+} & (
+  | {
+      readonly sourceSessionId: SessionId
+      readonly archiveSource: boolean
+      readonly archiveFailedText: string
+      readonly resolveViaHost?: boolean
+    }
+  | { readonly workspaceId: WorkspaceId }
+)
 
 /** Validate a serialized {@link MatchedContextTarget} returned by the Host route. */
 export function isMatchedTarget(value: unknown): value is MatchedContextTarget {
@@ -118,8 +122,8 @@ export function createContinueFromContextAction(
   fetchImpl?: TransportFetch,
 ) {
   const doFetch = createLazyTransportFetch(fetchImpl)
-  const notifyError = (sessionId: SessionId, message: string): void => {
-    if (signal.aborted) return
+  const notifyError = (sessionId: SessionId | undefined, message: string): void => {
+    if (signal.aborted || sessionId === undefined) return
     const binding = ctx.sessions.binding(sessionId)
     if (binding !== undefined) {
       ctx.conversation.input.for(binding.ctx).notify('error', message)
@@ -131,7 +135,7 @@ export function createContinueFromContextAction(
 
     let resolvedTargets = request.targets
     let openingText = request.openingText ?? ''
-    if (request.resolveViaHost) {
+    if ('sourceSessionId' in request && request.resolveViaHost) {
       try {
         const locale = readActiveLocale(ctx.locale)
         const data = await postContextRecordsRoute(
@@ -160,18 +164,14 @@ export function createContinueFromContextAction(
       }
     }
 
-    const workspaces = ctx.workspaces.list.getSnapshot()
-    const sessions = ctx.sessions.list.getSnapshot()
-    const workspace = workspaces.items.find(item => item.sessionIds.includes(request.sourceSessionId))
-    const summary = Object.hasOwn(sessions.byId, request.sourceSessionId) ? sessions.byId[request.sourceSessionId] : undefined
-    const projections = summary?.projectionValues as { readonly agentPreset?: unknown } | undefined
-    const rawPreset = projections?.agentPreset
+    // Browsing the global page never supplies an implicit source Session.
+    const source = 'sourceSessionId' in request ? request.sourceSessionId : undefined
+    const baseOpts = 'workspaceId' in request ? { workspaceId: request.workspaceId } : sessionLocation(ctx, request.sourceSessionId)
+    const summaries = ctx.sessions.list.getSnapshot().byId
+    const projections = source !== undefined && Object.hasOwn(summaries, source)
+      ? summaries[source]?.projectionValues : undefined
+    const rawPreset = projections && 'agentPreset' in projections ? projections.agentPreset : undefined
     const agentPreset = typeof rawPreset === 'string' && rawPreset !== '' ? rawPreset : undefined
-    const cwd = sessionWorkingDirectory(sessions, request.sourceSessionId)
-
-    const baseOpts: { workspaceId?: WorkspaceId; cwd?: string } = {}
-    if (workspace !== undefined) baseOpts.workspaceId = workspace.workspaceId
-    else if (cwd !== undefined) baseOpts.cwd = cwd
 
     let targetId: SessionId
     try {
@@ -186,7 +186,7 @@ export function createContinueFromContextAction(
         }
       }
     } catch {
-      notifyError(request.sourceSessionId, request.continueFailedText)
+      notifyError(source, request.continueFailedText)
       return false
     }
 
@@ -221,11 +221,11 @@ export function createContinueFromContextAction(
         }
       })
     } catch {
-      notifyError(request.sourceSessionId, request.continueFailedText)
+      notifyError(source, request.continueFailedText)
       return false
     }
 
-    if (request.archiveSource && !signal.aborted) {
+    if ('sourceSessionId' in request && request.archiveSource && !signal.aborted) {
       try {
         await ctx.uiWorkspace.archiveSession(request.sourceSessionId)
       } catch {
@@ -234,4 +234,10 @@ export function createContinueFromContextAction(
     }
     return true
   }
+}
+
+function sessionLocation(ctx: Context, sessionId: SessionId): { workspaceId: WorkspaceId } | { cwd?: string } {
+  const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
+  if (workspace !== undefined) return { workspaceId: workspace.workspaceId }
+  return { cwd: sessionWorkingDirectory(ctx.sessions.list.getSnapshot(), sessionId) }
 }

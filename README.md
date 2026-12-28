@@ -2,7 +2,7 @@
 
 Prompts the model to maintain durable working records in a designated folder (default `tasks`),
 exposes a root-agent `context_records` lifecycle tool for any configured folder,
-and provides a reply action button and right-sidebar **Context records** view to open a fresh session prefilled
+and provides a reply button and **Context records** in both sidebars to open a fresh session prefilled
 with native `@file` / `@folder/` path references (never inlining file contents) and an opening prompt.
 
 See [DESIGN.md](DESIGN.md) for product goals and acceptance criteria,
@@ -28,19 +28,26 @@ in Schemastery volatile `Config` (no string-equality guessing against built-in d
 - **One-click reply continuation**: Click the **Continue from context** button on a reply to create a new session
   in the same workspace, insert deduplicated `@file` / `@folder/` references in first-seen order,
   append the opening prompt, and focus the composer without sending.
-- **Right-sidebar Context records view**: Open **Context records** from the right-sidebar guide,
-  the optional unbound shortcut, or **Manage records** in a workspace's right-click **Context continuation** submenu.
-  Browse active and archived records (optionally showing `deadbeef/` discards),
-  pin records cited in the current session, open `README.md` or stale reference links in the native file viewer,
-  archive records (with one-step promote/discard for substantive `.deadbeef` placeholders
-  and inline `scratch/` confirmation), and restore archived records with **Restore & continue** (primary),
-  **Restore**, or **Read-only continue**.
+- Open **Context records** in the left sidebar or right-click a workspace
+  and choose **Context continuation → Manage records**.
+  Search, preview, archive and restore without creating a session.
+  Click a title to preview the first 256 KiB of its `README.md` as UTF-8 text.
+  You can copy stale references.
+  **Continue** creates a draft in the selected workspace without inheriting another session's agent preset
+  or archiving that session, even with `⌥` / `Alt` held.
+- Open **Context records** from the right-sidebar guide or assign a shortcut to manage the session's current directory.
+  The sidebar pins cited records and opens titles and available stale references in the native file viewer.
+- In either view, browse active and archived records (optionally showing `deadbeef/` discards), archive records
+  (with one-step promote/discard for substantive `.deadbeef` placeholders and inline `scratch/` confirmation),
+  and restore archived records with **Restore & continue** (primary), **Restore**, or **Read-only continue**.
 - **Optional archive gesture**: Hold `⌥` / `Alt` while clicking the reply button or sidebar continue actions
   to archive the source session after switching.
 
 ## Configuration
 
-Open the plugin detail page in DSH to edit the three global live settings (changes apply without restarting):
+The plugin detail page lets you hide the left-sidebar entry and **Manage records** on this device.
+The session sidebar stays available.
+You can also change these global defaults without restarting.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -58,11 +65,14 @@ Open the plugin detail page in DSH to edit the three global live settings (chang
 ## Limitations
 
 - Reply link matching parses only Markdown links; unlinked plain-text paths and paths in code spans are ignored.
-- `context_records` and the Context records view operate only on sessions running on the local execution host.
+- Workspace records and previews are limited to the registered local workspace directory.
 - The Host prompt section leaves `interpolate: false` and expands only `{{dir}}` and `{{lifecycle}}`,
   so custom `{{...}}` braces in user text stay literal and never fail prompt assembly.
 
 ## Development
+
+Build [Atelier](../../packages/dsh-atelier/README.md) before building the plugin.
+Both views use its navigation and cache.
 
 ```sh
 pnpm install --frozen-lockfile
