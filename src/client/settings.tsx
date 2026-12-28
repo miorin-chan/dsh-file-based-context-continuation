@@ -3,15 +3,13 @@
  * `@miorin/dsh-plugin-knobs-ui` and `@deepseek-ai/dsh-client-ui-primitives`.
  */
 
-import { useCallback, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useId, useSyncExternalStore, type ReactNode } from 'react'
 import {
   Button,
   IconContextInjectionOutlineMedium,
-  IconFolderOpenOutlineMedium,
   IconListPenOutlineMedium,
   IconNewChatOutlineMedium,
   IconRefreshOutlineRegular,
-  Input,
   StateDot,
   Switch,
   Tooltip,
@@ -20,7 +18,6 @@ import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-ma
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  KNOBS_INPUT_GROUP_CLASS,
   KNOBS_PREVIEW_CLASS,
   KNOBS_RESET_BUTTON_CLASS,
   KnobRow,
@@ -35,37 +32,17 @@ import {
 import {
   DEFAULT_CONFIG,
   builtinPromptTemplate,
-  hasUserOverride,
   normalizeTemplateConfig,
-  validateContextDir,
-  type ContextDirError,
   type ContextContinuationConfig,
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
-import type { LabelKey } from './locales.js'
 
 export interface SettingsInjected {
   readonly form: ConfigForm<ContextContinuationConfig>
 }
 
 type SettingsProps = PluginConfigViewProps & InjectFace<SettingsInjected> & PropsLocale<typeof ENTRY_ID>
-
-const EXTRA_STYLES = `
-[data-knobs-scope="${PACKAGE_NAME}"] .dsh-fbcc-dir-input {
-  width: min(220px, 100%);
-  min-width: 120px;
-}
-`
-
-function dirErrorKey(reason: ContextDirError): LabelKey {
-  switch (reason) {
-    case 'empty': return 'dirErrorEmpty'
-    case 'control-or-quote': return 'dirErrorInvalid'
-    case 'traversal': return 'dirErrorTraversal'
-    case 'root': return 'dirErrorRoot'
-  }
-}
 
 function ResetButton({
   ariaLabel,
@@ -198,20 +175,17 @@ function SettingsFormBody({ form, t }: {
   const subscribe = useCallback((listener: () => void) => form.subscribe(listener), [form])
   const getSnapshot = useCallback(() => form.getSnapshot(), [form])
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-  const { status, value, user, writable } = snapshot
+  const { status, value, writable } = snapshot
   const canEdit = status === 'ready' && writable
 
-  const dirId = useId()
   const placeholderDescId = useId()
 
-  const configuredDir = typeof value?.contextDir === 'string' ? value.contextDir : DEFAULT_CONFIG.contextDir
   const configuredPlaceholder = typeof value?.placeholderByDefault === 'boolean'
     ? value.placeholderByDefault
     : DEFAULT_CONFIG.placeholderByDefault
   const promptCfg = normalizeTemplateConfig(value?.prompt)
   const openingCfg = normalizeTemplateConfig(value?.opening)
 
-  const dirOverridden = hasUserOverride(user, 'contextDir')
   const promptOverridden = promptCfg.mode !== 'builtin'
   const openingOverridden = openingCfg.mode !== 'builtin'
 
@@ -232,15 +206,6 @@ function SettingsFormBody({ form, t }: {
   const toTemplateConfig = (draft: string): TemplateConfig =>
     draft.trim() === '' ? { mode: 'disabled' } : { mode: 'custom', template: draft }
 
-  const [dirError, setDirError] = useState<ContextDirError | null>(null)
-
-  useEffect(() => {
-    setDirError(null)
-  }, [configuredDir])
-
-  const saveDir = useKnobSave<string | null>(next =>
-    next === null ? form.unset('contextDir') : form.set('contextDir', next),
-  )
   const placeholderField = useKnobField<boolean>({
     value: configuredPlaceholder,
     status,
@@ -248,85 +213,14 @@ function SettingsFormBody({ form, t }: {
     save: next => (next ? form.set('placeholderByDefault', true) : form.unset('placeholderByDefault')),
   })
 
-  const dirText = useKnobTextDraft<HTMLInputElement>({
-    value: configuredDir,
-    resetValue: DEFAULT_CONFIG.contextDir,
-    canEdit,
-    onCommit: (draft) => {
-      const check = validateContextDir(draft)
-      if (!check.ok) {
-        setDirError(check.reason)
-        return
-      }
-      setDirError(null)
-      if (check.normalized !== configuredDir) void saveDir.commit(check.normalized)
-      return check.normalized
-    },
-    onDraftChange: (next) => {
-      if (dirError !== null) {
-        const check = validateContextDir(next)
-        setDirError(check.ok ? null : check.reason)
-      }
-    },
-    onCancel: () => {
-      setDirError(null)
-    },
-  })
-
-  const dirBusy = saveDir.pending !== undefined || status === 'loading'
   const placeholderFeedback = placeholderField.rowFeedback(t, `${placeholderDescId}-status`)
-  const dirFeedbackKey = knobsFeedbackKey({
-    status,
-    writable,
-    saving: saveDir.pending !== undefined,
-    failed: saveDir.failed,
-  })
-
-  const dirFeedback = dirError !== null
-    ? { id: `${dirId}-status`, text: t(dirErrorKey(dirError)), tone: 'alert' as const }
-    : dirFeedbackKey !== undefined
-      ? { id: `${dirId}-status`, text: t(dirFeedbackKey), tone: knobsFeedbackTone(dirFeedbackKey) }
-      : undefined
 
   return (
     <KnobsPanel
       scope={PACKAGE_NAME}
       heading={t('settingsTitle')}
-      styles={EXTRA_STYLES}
       data-dsh-fbcc-settings=""
     >
-      <KnobRow
-        aria-busy={dirBusy || undefined}
-        icon={<IconFolderOpenOutlineMedium size={16} />}
-        title={t('dirLabel')}
-        titleFor={dirId}
-        indicator={dirBusy ? <StateDot state="ongoing" size={12} /> : undefined}
-        description={t('dirDesc')}
-        descriptionId={`${dirId}-help`}
-        wrap="wide"
-        feedback={dirFeedback}
-        control={(
-          <div className={KNOBS_INPUT_GROUP_CLASS}>
-            <Input
-              {...dirText.fieldProps}
-              id={dirId}
-              className="dsh-fbcc-dir-input"
-              disabled={!canEdit}
-              aria-invalid={dirError !== null ? 'true' : undefined}
-              aria-describedby={`${dirId}-help${dirFeedback !== undefined ? ` ${dirId}-status` : ''}`}
-            />
-            <ResetButton
-              ariaLabel={t('resetDir')}
-              tooltip={t('reset')}
-              disabled={!canEdit || (!dirOverridden && dirText.draft === DEFAULT_CONFIG.contextDir && dirError === null)}
-              onReset={() => {
-                dirText.reset()
-                if (dirOverridden) void saveDir.commit(null)
-              }}
-            />
-          </div>
-        )}
-      />
 
       <KnobRow
         aria-busy={placeholderField.busy || undefined}

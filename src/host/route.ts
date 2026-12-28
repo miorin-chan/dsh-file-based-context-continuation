@@ -12,6 +12,7 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import {
+  DEFAULT_ARCHIVE_DIR,
   applyWorkspaceContextPatch,
   parseWorkspaceContextPatch,
   type TemplateConfig,
@@ -33,7 +34,6 @@ import { isSubagentSession } from './tool.js'
 const json = jsonResponse
 
 export interface ContextRecordsRouteGlobalConfig {
-  readonly contextDir: string
   readonly placeholderByDefault: boolean
   readonly prompt: TemplateConfig
   readonly opening: TemplateConfig
@@ -76,6 +76,7 @@ function workspaceConfigResponse(
     workspaceConfig: effective.workspaceConfig,
     effective: {
       contextDir: effective.contextDir,
+      archiveRootDir: effective.archiveRootDir ?? DEFAULT_ARCHIVE_DIR,
       placeholderByDefault: effective.placeholderByDefault,
       requireTemplate: effective.requireTemplate,
       opening: effective.opening,

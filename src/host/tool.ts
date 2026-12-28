@@ -1,7 +1,7 @@
 /**
  * Root-agent `context_records` tool reusing the shared parser, schema, and
  * executor from `@miorin/file-based-context-continuation/node`, bound to the
- * plugin's live `contextDir` setting and DSH sandbox/approval policies.
+ * workspace's `.dsh/context-continuation.json` paths and DSH sandbox/approval policies.
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -44,7 +44,6 @@ export function isSubagentScope(scope: unknown): boolean {
 
 /** Structural dependencies injected into {@link createContextRecordsTool}. */
 export interface ContextRecordsToolDeps {
-  readonly getContextDir: () => string
   readonly getPlaceholderByDefault?: () => boolean
   readonly getWorkingDirectory: () => Pick<WorkingDirectoryService, 'ensure' | 'host'> | undefined
   readonly getSandboxPolicy: () => Pick<SandboxPolicyService, 'resolve'> | undefined
@@ -93,6 +92,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
     readonly action: 'create' | 'establish' | 'archive'
     readonly rootDir: string
     readonly contextDir: string
+    readonly archiveRootDir?: string
     readonly exec: ToolRunContext
   }): Promise<ToolFailure | undefined> {
     const policyService = deps.getSandboxPolicy()
@@ -104,7 +104,11 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
     })
     if (policy.mode === 'danger-full-access') return undefined
 
-    const paths = resolveContextPaths({ rootDir: params.rootDir, contextDir: params.contextDir })
+    const paths = resolveContextPaths({
+      rootDir: params.rootDir,
+      contextDir: params.contextDir,
+      archiveRootDir: params.archiveRootDir,
+    })
     const touched = params.action === 'archive'
       ? [paths.contextDirAbs, paths.archiveBaseAbs]
       : [paths.contextDirAbs]
@@ -203,7 +207,6 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       }
 
       const globalConfig = {
-        contextDir: deps.getContextDir(),
         placeholderByDefault: deps.getPlaceholderByDefault?.() ?? false,
       }
       const effective = resolveEffectiveContextConfig({ rootDir, global: globalConfig })
@@ -217,6 +220,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
           action: args.action,
           rootDir,
           contextDir: effective.contextDir,
+          archiveRootDir: effective.archiveRootDir,
           exec,
         })
         if (denied !== undefined) return denied

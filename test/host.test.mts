@@ -42,6 +42,7 @@ function createMockHost(opts: {
   const toolRegistries: MockToolRegistry[] = []
   const routes: MockRoute[] = []
   const approvalCalls: string[] = []
+  const approvalReasons: string[] = []
   const cleanups: (() => void)[] = []
   let ensureCalls = 0
 
@@ -64,8 +65,9 @@ function createMockHost(opts: {
     ...(opts.sandboxMode === undefined ? {} : { sandboxPolicy: { resolve: () => ({ mode: opts.sandboxMode, workspaceRoot: opts.sessionCwd ?? '/' }) } }),
     ...(opts.noApproval ? {} : {
       approval: {
-        request: async (req: { toolName: string }) => {
+        request: async (req: { toolName: string; reason?: string }) => {
           approvalCalls.push(req.toolName)
+          if (req.reason !== undefined) approvalReasons.push(req.reason)
           return opts.approvalOutcome ?? 'rejected'
         },
       },
@@ -104,7 +106,7 @@ function createMockHost(opts: {
 
   return {
     ctx: ctx as unknown as Context,
-    agent, sections, emitted, autoConfigured, toolRegistries, routes, approvalCalls,
+    agent, sections, emitted, autoConfigured, toolRegistries, routes, approvalCalls, approvalReasons,
     getEnsureCalls: () => ensureCalls,
     fire: (event: string) => { for (const fn of [...(listeners.get(event) ?? [])]) fn() },
     dispose: () => { for (const fn of cleanups.reverse()) fn() },
@@ -116,20 +118,20 @@ const makeExec = (agent: unknown): ToolRunContext => ({
   signal: new AbortController().signal, token: Symbol('exec'), deferContext() {}, concludeTurn() {},
 }) as unknown as ToolRunContext
 
-test('Host Config enforces typed TemplateConfig unions, skips subagents, dedups volatile updates, and cleans up', () => {
+test('Host Config omits contextDir, enforces typed TemplateConfig unions, skips subagents, dedups volatile updates, and cleans up', () => {
   assert.equal(name, 'dsh-file-based-context-continuation')
   assert.deepEqual(inject, ['systemPrompt'])
+  assert.equal('contextDir' in Config({}), false)
   assert.deepEqual(Config({}).prompt.get(), { mode: 'builtin' })
   assert.deepEqual(Config({ opening: { mode: 'disabled' } }).opening.get(), { mode: 'disabled' })
   assert.deepEqual(Config({ prompt: { mode: 'custom', template: 'Rule {{dir}}' } }).prompt.get(), { mode: 'custom', template: 'Rule {{dir}}' })
   assert.throws(() => Config({ prompt: { mode: 'custom' } as never }))
   assert.throws(() => Config({ prompt: { mode: 'custom', template: '   ' } as never }))
 
-  const dir = makeVolatile('tasks')
   const placeholderFlag = makeVolatile(false)
   const prompt = makeVolatile<TemplateConfig>({ mode: 'builtin' })
   const host = createMockHost()
-  apply(host.ctx, { contextDir: dir.volatile, placeholderByDefault: placeholderFlag.volatile, prompt: prompt.volatile, opening: makeVolatile<TemplateConfig>({ mode: 'builtin' }).volatile })
+  apply(host.ctx, { placeholderByDefault: placeholderFlag.volatile, prompt: prompt.volatile, opening: makeVolatile<TemplateConfig>({ mode: 'builtin' }).volatile })
 
   assert.deepEqual(host.autoConfigured, [{ auto: false }])
   const section = host.sections[0]!
@@ -142,17 +144,13 @@ test('Host Config enforces typed TemplateConfig unions, skips subagents, dedups 
   host.fire('loader/volatile-update')
   assert.deepEqual(host.emitted, [])
 
-  dir.set('notes/active')
-  host.fire('loader/volatile-update')
-  assert.ok(host.emitted.length === 1 && render({}).includes('notes/active/') && !render({}).includes('.deadbeef'))
-
   placeholderFlag.set(true)
   host.fire('loader/volatile-update')
-  assert.ok(host.emitted.length === 2 && render({}).includes('.deadbeef'))
+  assert.ok(host.emitted.length === 1 && render({}).includes('tasks/') && render({}).includes('.deadbeef'))
 
   prompt.set({ mode: 'custom', template: 'Custom rule for {{dir}}/' })
   host.fire('loader/volatile-update')
-  assert.ok(render({}).includes('Custom rule for notes/active/') && render({}).includes('.deadbeef'))
+  assert.ok(render({}).includes('Custom rule for tasks/') && render({}).includes('.deadbeef'))
 
   prompt.set({ mode: 'disabled' })
   host.fire('loader/volatile-update')
@@ -164,12 +162,15 @@ test('Host Config enforces typed TemplateConfig unions, skips subagents, dedups 
 
 test('context_records tool wires subagent/remote guards, live placeholderByDefault, output hints, and sandbox approvals', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-host-ws-'))
-  const extBase = mkdtempSync(join(tmpdir(), 'fbcc-host-ext-'))
   try {
-    const dir = makeVolatile('docs/context')
+    mkdirSync(join(root, '.dsh'), { recursive: true })
+    writeFileSync(join(root, '.dsh', 'context-continuation.json'), JSON.stringify({
+      contextDir: 'docs/context',
+      archiveRootDir: 'custom-arc',
+    }), 'utf8')
     const placeholderFlag = makeVolatile(false)
     const host = createMockHost({ sessionCwd: root, sandboxMode: 'workspace-write', approvalOutcome: 'rejected' })
-    apply(host.ctx, { contextDir: dir.volatile, placeholderByDefault: placeholderFlag.volatile })
+    apply(host.ctx, { placeholderByDefault: placeholderFlag.volatile })
 
     const registry = host.toolRegistries[0]!
     const tool = registry.get(TOOL_NAME, host.agent)!
@@ -198,15 +199,17 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     const override = await tool.execute({ action: 'create', slug: 'override', date: '2026-12-24', placeholder: false }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(override.placeholderPath, undefined)
 
-    dir.set(join(extBase, 'vault-context'))
-    const extDenied = await tool.execute({ action: 'create', slug: 'ext', date: '2026-12-24' }, makeExec(host.agent)) as Record<string, unknown>
-    assert.ok(extDenied.reason === 'sandbox-denied' && host.approvalCalls.length === 1)
+    const roHost = createMockHost({ sessionCwd: root, sandboxMode: 'read-only', approvalOutcome: 'rejected' })
+    apply(roHost.ctx, { placeholderByDefault: placeholderFlag.volatile })
+    const roArcDenied = await roHost.toolRegistries[0]!.get(TOOL_NAME, roHost.agent)!.execute({ action: 'archive', task: 'override' }, makeExec(roHost.agent)) as Record<string, unknown>
+    assert.ok(roArcDenied.reason === 'sandbox-denied' && roHost.approvalCalls.length === 1)
+    assert.ok(roHost.approvalReasons[0]?.includes('custom-arc/docs/context'))
 
     const subRes = await tool.execute({ action: 'list' }, makeExec({ session: { header: { id: 'sub', cwd: root, origin: 'subagent' } } })) as Record<string, unknown>
     assert.equal(subRes.reason, 'subagent-excluded')
 
     const remoteHost = createMockHost({ sessionCwd: root, remoteHost: { id: 'ssh-1', cwd: '/remote' } })
-    apply(remoteHost.ctx, { contextDir: dir.volatile })
+    apply(remoteHost.ctx, {})
     const remoteRes = await remoteHost.toolRegistries[0]!.get(TOOL_NAME, remoteHost.agent)!.execute({ action: 'list' }, makeExec(remoteHost.agent)) as Record<string, unknown>
     assert.equal(remoteRes.reason, 'non-local-host')
 
@@ -216,7 +219,7 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
       [{ sandboxMode: 'danger-full-access' }, true, 0],
     ] as const) {
       const h = createMockHost({ sessionCwd: root, ...opts })
-      apply(h.ctx, { contextDir: 'notes' })
+      apply(h.ctx, {})
       const res = await h.toolRegistries[0]!.get(TOOL_NAME, h.agent)!.execute({ action: 'create', slug: `m-${Math.random().toString(36).slice(2, 6)}`, date: '2026-12-24' }, makeExec(h.agent)) as Record<string, unknown>
       assert.equal(res.ok, ok)
       assert.equal(h.approvalCalls.length, calls)
@@ -224,18 +227,19 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     }
   } finally {
     rmSync(root, { recursive: true, force: true })
-    rmSync(extBase, { recursive: true, force: true })
   }
 })
 
 test('records owner route calls wd.ensure, upgrades bare dir paths to folder targets, and rejects invalid/excluded requests', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-host-route-'))
   try {
+    mkdirSync(join(root, '.dsh'), { recursive: true })
+    writeFileSync(join(root, '.dsh', 'context-continuation.json'), JSON.stringify({ contextDir: 'records' }), 'utf8')
     mkdirSync(join(root, 'records', '2026-12-24-demo'), { recursive: true })
     writeFileSync(join(root, 'records', '2026-12-24-demo', 'README.md'), '# Demo Record\n', 'utf8')
 
     const host = createMockHost({ sessionCwd: root })
-    apply(host.ctx, { contextDir: 'records' })
+    apply(host.ctx, {})
     const route = host.routes.find(item => item.path === RECORDS_API_PATH)!
     const post = async (target: MockRoute, body: unknown) => {
       const res = await target.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
@@ -295,7 +299,7 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     assert.equal((await post(route, { action: 'delete', sessionId: 'session-1' })).status, 400)
 
     const subHost = createMockHost({ sessionCwd: root, sessionOrigin: 'subagent' })
-    apply(subHost.ctx, { contextDir: 'records' })
+    apply(subHost.ctx, {})
     assert.equal((await post(subHost.routes[0]!, { action: 'list', sessionId: 'session-1' })).status, 403)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -309,6 +313,7 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     mkdirSync(join(wsConfigured, '.dsh'), { recursive: true })
     writeFileSync(join(wsConfigured, '.dsh', 'context-continuation.json'), JSON.stringify({
       contextDir: 'ws-records',
+      archiveRootDir: 'ws-archive',
       placeholderByDefault: true,
       requireTemplate: true,
       opening: { mode: 'custom', template: 'Pick up {{dir}}/' },
@@ -321,7 +326,7 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
       sandboxMode: 'workspace-write',
       workspaces: { 'ws-a': wsConfigured, 'ws-b': wsPlain },
     })
-    apply(host.ctx, { contextDir: 'tasks', placeholderByDefault: false })
+    apply(host.ctx, { placeholderByDefault: false })
 
     // Per-session prompt rendering isolates configured vs plain workspaces and skips remote hosts.
     const render = host.sections[0]!.text as (context: AssembleContext) => string
@@ -332,7 +337,7 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     assert.ok(promptB.includes('tasks/') && !promptB.includes('.deadbeef'))
 
     const remoteHost = createMockHost({ sessionCwd: wsConfigured, remoteHost: { id: 'ssh-1', cwd: '/remote' } })
-    apply(remoteHost.ctx, { contextDir: 'tasks' })
+    apply(remoteHost.ctx, {})
     const remoteRender = remoteHost.sections[0]!.text as (context: AssembleContext) => string
     assert.equal(remoteRender({ session: { header: { origin: 'user', cwd: wsConfigured } } } as AssembleContext), '')
 
@@ -362,7 +367,7 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     mkdirSync(join(wsPlain, 'tasks', '2026-12-25-plain'), { recursive: true })
     writeFileSync(join(wsPlain, 'tasks', '2026-12-25-plain', 'README.md'), '# Plain\n', 'utf8')
     const plainHost = createMockHost({ sessionCwd: wsPlain, sandboxMode: 'workspace-write' })
-    apply(plainHost.ctx, { contextDir: 'tasks', placeholderByDefault: false })
+    apply(plainHost.ctx, { placeholderByDefault: false })
     const plainRoute = plainHost.routes.find(item => item.path === RECORDS_API_PATH)!
     const postPlain = async (body: unknown) => {
       const res = await plainRoute.fetch(new Request(`http://localhost${RECORDS_API_PATH}`, {
@@ -380,18 +385,27 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     const getA = await post({ action: 'workspace-config-get', workspaceId: 'ws-a' })
     assert.equal(getA.status, 200)
     assert.equal((getA.json.effective as { contextDir: string }).contextDir, 'ws-records')
+    assert.equal((getA.json.effective as { archiveRootDir: string }).archiveRootDir, 'ws-archive')
     assert.equal((await post({ action: 'workspace-config-get', workspaceId: 'missing' })).status, 404)
     assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { prompt: { mode: 'disabled' } } })).status, 400)
     assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { contextDir: '/abs' } })).status, 400)
+    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { archiveRootDir: '/abs' } })).status, 400)
+    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { contextDir: 'notes', archiveRootDir: 'notes/old' } })).status, 400)
+    assert.equal((await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { contextDir: 'archive' } })).status, 400)
 
     const emittedBefore = host.emitted.length
-    const setB = await post({ action: 'workspace-config-set', workspaceId: 'ws-b', patch: { placeholderByDefault: true, requireTemplate: true } })
+    const setB = await post({
+      action: 'workspace-config-set',
+      workspaceId: 'ws-b',
+      patch: { contextDir: 'notes', archiveRootDir: 'old', placeholderByDefault: true, requireTemplate: true },
+    })
     assert.equal(setB.status, 200)
     assert.equal(host.emitted.length, emittedBefore + 1)
     assert.deepEqual(
       JSON.parse(readFileSync(join(wsPlain, '.dsh', 'context-continuation.json'), 'utf8')),
-      { placeholderByDefault: true, requireTemplate: true },
+      { contextDir: 'notes', archiveRootDir: 'old', placeholderByDefault: true, requireTemplate: true },
     )
+    assert.equal((setB.json.effective as { archiveRootDir: string }).archiveRootDir, 'old')
 
     const resetB = await post({ action: 'workspace-config-set', workspaceId: 'ws-b', reset: true })
     assert.equal(resetB.status, 200)

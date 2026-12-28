@@ -2,7 +2,8 @@
 # section, disables the auto-generated settings page, exposes the root-only
 # `context_records` tool, and serves the `/context-continue` owner route; the
 # Client half adds the reply continuation action, `/context-continue` slash
-# command, and detail-page settings panel.
+# command, detail-page global settings panel, and workspace right-click menu
+# with the native path-settings Modal.
 - insert:
     - id: dsh-file-based-context-continuation
       name: '@miorin/dsh-file-based-context-continuation'

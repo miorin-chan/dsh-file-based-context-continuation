@@ -7,8 +7,10 @@
  *    the configured context folder. Clicking creates a fresh session prefilled
  *    with those native `@file` / `@folder/` references and the configured (or
  *    localized default) opening prompt.
- * 2. `plugins.bundle.config` settings panel for `contextDir`, `promptTemplate`,
- *    and `openingTemplate`.
+ * 2. `plugins.bundle.config` settings panel for global `placeholderByDefault`,
+ *    `prompt`, and `opening` defaults.
+ * 3. Sidebar Workspace right-click submenu and `shell.overlay` native Modal
+ *    for per-workspace relative `contextDir` and `archiveRootDir` paths.
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -32,9 +34,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import {
   DEFAULT_CONFIG,
+  DEFAULT_CONTEXT_DIR,
   extractAssistantMarkdown,
   extractContextTargets,
-  normalizeContextDir,
   type ContextContinuationConfig,
   type MatchedContextTarget,
 } from '@miorin/file-based-context-continuation/core'
@@ -45,22 +47,20 @@ import { ContextContinueIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
 import { ContextContinuationSettings } from './settings.js'
 import { createWorkspaceConfigClient, registerWorkspaceContextMenu, type ConfigMirrorSnapshot } from './workspace-menu.js'
+import { WorkspacePathsOverlay, createWorkspacePathsDialogStore } from './workspace-paths-modal.js'
 
 const ASSISTANT_ACTIONS_SLOT = 'conversation.chat.assistant-actions'
 const CONFIG_SLOT = 'plugins.bundle.config'
+const OVERLAY_SLOT = 'shell.overlay'
 
 const DEFAULT_MIRROR: ConfigMirrorSnapshot = {
-  contextDir: DEFAULT_CONFIG.contextDir,
+  contextDir: DEFAULT_CONTEXT_DIR,
   placeholderByDefault: DEFAULT_CONFIG.placeholderByDefault,
 }
 
-function mirrorFromForm(form: ConfigForm<ContextContinuationConfig> | undefined): ConfigMirrorSnapshot {
-  if (form === undefined) return DEFAULT_MIRROR
-  const snap = form.getSnapshot()
-  return {
-    contextDir: normalizeContextDir(snap.value?.contextDir),
-    placeholderByDefault: snap.value?.placeholderByDefault === true,
-  }
+function placeholderFromForm(form: ConfigForm<ContextContinuationConfig> | undefined): boolean {
+  if (form === undefined) return DEFAULT_CONFIG.placeholderByDefault
+  return form.getSnapshot().value?.placeholderByDefault === true
 }
 
 const STYLES = `
@@ -305,6 +305,7 @@ export function apply(ctx: Context): void {
   })
 
   let configForm: ConfigForm<ContextContinuationConfig> | undefined
+  let currentGlobalPlaceholder = DEFAULT_CONFIG.placeholderByDefault
   let currentConfig: ConfigMirrorSnapshot = DEFAULT_MIRROR
   const mergedConfigCache = new Map<string, ConfigMirrorSnapshot>()
   const configListeners = new Set<() => void>()
@@ -315,12 +316,13 @@ export function apply(ctx: Context): void {
   }
 
   const refreshConfig = (): void => {
-    const next = mirrorFromForm(configForm)
-    if (
-      next.contextDir === currentConfig.contextDir
-      && next.placeholderByDefault === currentConfig.placeholderByDefault
-    ) return
-    currentConfig = next
+    const nextPlaceholder = placeholderFromForm(configForm)
+    if (nextPlaceholder === currentGlobalPlaceholder) return
+    currentGlobalPlaceholder = nextPlaceholder
+    currentConfig = {
+      contextDir: DEFAULT_CONTEXT_DIR,
+      placeholderByDefault: nextPlaceholder,
+    }
     notifyConfig()
   }
 
@@ -339,8 +341,8 @@ export function apply(ctx: Context): void {
       const cached = mergedConfigCache.get(workspaceId)
       if (cached !== undefined) return cached
       const merged: ConfigMirrorSnapshot = {
-        contextDir: wsCfg.contextDir ?? currentConfig.contextDir,
-        placeholderByDefault: wsCfg.placeholderByDefault ?? currentConfig.placeholderByDefault,
+        contextDir: wsCfg.contextDir ?? DEFAULT_CONTEXT_DIR,
+        placeholderByDefault: wsCfg.placeholderByDefault ?? currentGlobalPlaceholder,
       }
       mergedConfigCache.set(workspaceId, merged)
       return merged
@@ -390,17 +392,34 @@ export function apply(ctx: Context): void {
     })
   })
 
+  const pathsDialogStore = createWorkspacePathsDialogStore()
+  ctx.effect(() => () => { pathsDialogStore.close() }, `${ENTRY_ID}: workspace paths dialog`)
+
   ctx.inject(['contextMenus'], (scope) => {
     const list = ctx.workspaces.list as { subscribe?: (listener: () => void) => () => void }
+    const listWorkspaceIds = () => ctx.workspaces.list.getSnapshot().items.map(item => item.workspaceId)
     registerWorkspaceContextMenu({
       locale: ctx.locale,
       slots: ctx.slots,
       contextMenus: scope.contextMenus,
       effect: scope.effect.bind(scope),
       client: workspaceConfigClient,
-      getGlobalConfig: () => configStore.getSnapshot(),
-      listWorkspaceIds: () => ctx.workspaces.list.getSnapshot().items.map(item => item.workspaceId),
+      getGlobalPlaceholderByDefault: () => currentGlobalPlaceholder,
+      openPathsDialog: request => { pathsDialogStore.open(request) },
+      listWorkspaceIds,
       subscribeWorkspaces: typeof list.subscribe === 'function' ? listener => list.subscribe!(listener) : undefined,
     })
+
+    scope.effect(() => ctx.slots.inject(OVERLAY_SLOT, () => ctx.slots.register({
+      name: OVERLAY_SLOT,
+      id: `${ENTRY_ID}.workspace-paths`,
+      locale: namespace,
+      inject: () => ({
+        store: pathsDialogStore,
+        client: workspaceConfigClient,
+        listWorkspaceIds,
+        notify: (text: string, success: boolean) => { scope.contextMenus.notify(text, success) },
+      }),
+    }, WorkspacePathsOverlay)), `${ENTRY_ID}: workspace paths overlay`)
   })
 }

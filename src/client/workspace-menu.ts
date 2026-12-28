@@ -54,6 +54,7 @@ function sameWorkspaceConfig(a: WorkspaceContextConfig | undefined, b: Workspace
   if (a === undefined) return false
   if (
     a.contextDir !== b.contextDir
+    || a.archiveRootDir !== b.archiveRootDir
     || a.placeholderByDefault !== b.placeholderByDefault
     || a.requireTemplate !== b.requireTemplate
   ) return false
@@ -162,7 +163,11 @@ export interface WorkspaceMenuDeps {
   readonly contextMenus: Pick<ContextMenus, 'register' | 'notify'>
   readonly effect: Context['effect']
   readonly client: WorkspaceConfigClient
-  readonly getGlobalConfig: () => ConfigMirrorSnapshot
+  readonly getGlobalPlaceholderByDefault: () => boolean
+  readonly openPathsDialog: (request: {
+    readonly workspaceId: WorkspaceId
+    readonly initialConfig: WorkspaceContextConfig
+  }) => void
   readonly listWorkspaceIds: () => readonly WorkspaceId[]
   readonly subscribeWorkspaces?: (listener: () => void) => () => void
 }
@@ -216,9 +221,8 @@ export function registerWorkspaceContextMenu(deps: WorkspaceMenuDeps): void {
       }
       if (signal.aborted) return []
 
-      const globalSnap = deps.getGlobalConfig()
       const hasOverrides = !isEmptyWorkspaceContextConfig(wsCfg)
-      const effectivePlaceholder = wsCfg.placeholderByDefault ?? globalSnap.placeholderByDefault
+      const effectivePlaceholder = wsCfg.placeholderByDefault ?? deps.getGlobalPlaceholderByDefault()
       const effectiveRequireTemplate = wsCfg.requireTemplate ?? false
       const stateLabel = hasOverrides ? t('workspaceMenuStateCustom') : t('workspaceMenuStateGlobal')
 
@@ -231,18 +235,21 @@ export function registerWorkspaceContextMenu(deps: WorkspaceMenuDeps): void {
           failureLabel: t('workspaceMenuFailed'),
           run: () => saveReset(target),
         },
-        ...(wsCfg.contextDir !== undefined
-          ? [{
-            id: 'dir',
-            label: t('workspaceMenuDirRow', { dir: wsCfg.contextDir }),
-            disabled: true,
-            separatorBefore: true,
-          } satisfies MenuAction]
-          : []),
+        {
+          id: 'paths',
+          label: t('workspaceMenuEditPaths'),
+          separatorBefore: true,
+          run: () => {
+            deps.openPathsDialog({
+              workspaceId: target.workspaceId,
+              initialConfig: wsCfg,
+            })
+          },
+        },
         {
           id: 'toggle-placeholder',
           label: t('placeholderLabel') + (effectivePlaceholder ? ' ✓' : ''),
-          ...(wsCfg.contextDir === undefined ? { separatorBefore: true } : {}),
+          separatorBefore: true,
           failureLabel: t('workspaceMenuFailed'),
           run: () => savePatch(target, { placeholderByDefault: !effectivePlaceholder }),
         },

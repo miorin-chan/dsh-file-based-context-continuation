@@ -1,13 +1,13 @@
 /**
  * Host half of `@miorin/dsh-file-based-context-continuation`.
  *
- * Declares four live volatile configuration fields (`contextDir`,
- * `placeholderByDefault`, typed `prompt` and `opening` unions), disables DSH's
+ * Declares three live volatile configuration fields (`placeholderByDefault`,
+ * typed `prompt` and `opening` unions), disables DSH's
  * auto-generated settings page in favor of the custom `KnobsPanel` in
  * `client.js`, registers one system-prompt section for root conversations
  * (skipped for subagents), exposes the root-agent `context_records` lifecycle
  * tool, and serves an owner-authenticated fetch route for reply path
- * verification and `/context-continue`.
+ * verification, workspace path settings, and `/context-continue`.
  */
 
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -22,7 +22,6 @@ import z from '@deepseek-ai/schemastery'
 import { disableAutoSettingsForm, readVolatile } from '@miorin/dsh-plugin-knobs-ui/host'
 import {
   DEFAULT_CONFIG,
-  normalizeContextDir,
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
 import { createContextContinuationService } from '@miorin/file-based-context-continuation/node'
@@ -43,7 +42,6 @@ export const inject = ['systemPrompt']
 
 /** Live config fields exposed through DSH settings and `cordis.patch.yml`. */
 export interface HostConfig {
-  readonly contextDir?: Volatile<string> | string
   readonly placeholderByDefault?: Volatile<boolean> | boolean
   readonly prompt?: Volatile<TemplateConfig> | TemplateConfig
   readonly opening?: Volatile<TemplateConfig> | TemplateConfig
@@ -56,7 +54,6 @@ const TemplateConfigSchema = z.union([
 ])
 
 export const Config = z.object({
-  contextDir: z.string().default(DEFAULT_CONFIG.contextDir).volatile(),
   placeholderByDefault: z.boolean().default(DEFAULT_CONFIG.placeholderByDefault).volatile(),
   prompt: TemplateConfigSchema.default(DEFAULT_CONFIG.prompt).volatile(),
   opening: TemplateConfigSchema.default(DEFAULT_CONFIG.opening).volatile(),
@@ -69,14 +66,10 @@ export const Config = z.object({
 export function apply(ctx: Context, config?: HostConfig): void {
   disableAutoSettingsForm(ctx)
 
-  const currentContextDir = (): string =>
-    normalizeContextDir(readVolatile(config?.contextDir, DEFAULT_CONFIG.contextDir))
-
   const currentPlaceholderByDefault = (): boolean =>
     Boolean(readVolatile(config?.placeholderByDefault, DEFAULT_CONFIG.placeholderByDefault))
 
   const currentGlobalConfig = () => ({
-    contextDir: currentContextDir(),
     placeholderByDefault: currentPlaceholderByDefault(),
     prompt: readVolatile(config?.prompt, DEFAULT_CONFIG.prompt),
     opening: readVolatile(config?.opening, DEFAULT_CONFIG.opening),
@@ -84,7 +77,7 @@ export function apply(ctx: Context, config?: HostConfig): void {
 
   const promptFingerprint = (): string => {
     const g = currentGlobalConfig()
-    return JSON.stringify([g.contextDir, g.placeholderByDefault, g.prompt])
+    return JSON.stringify([g.placeholderByDefault, g.prompt])
   }
 
   const baseOrder = ctx.systemPrompt.getSectionOrder?.('DELIVERABLE_FILE_REFERENCES' as PromptSectionOrderName)
@@ -107,7 +100,6 @@ export function apply(ctx: Context, config?: HostConfig): void {
       return createContextContinuationService({
         ...(hasRoot ? { rootDir } : {}),
         ignoreWorkspaceConfig: !hasRoot,
-        contextDir: g.contextDir,
         placeholderByDefault: g.placeholderByDefault,
         prompt: g.prompt,
         opening: g.opening,
@@ -125,7 +117,6 @@ export function apply(ctx: Context, config?: HostConfig): void {
 
   ctx.inject(['tools'], (scope) => {
     const tool = createContextRecordsTool({
-      getContextDir: currentContextDir,
       getPlaceholderByDefault: currentPlaceholderByDefault,
       getWorkingDirectory: () => scope.get('workingDirectory'),
       getSandboxPolicy: () => scope.get('sandboxPolicy'),

@@ -49,6 +49,26 @@ function loadClientModule(fetchImpl: typeof fetch = fetch) {
     Input: React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement> & { size?: string }>(
       ({ size: _s, ...rest }, ref) => React.createElement('input', { ...rest, ref }),
     ),
+    Modal: ({ open, onClose, title, closeLabel, description, className, children, footer }: {
+      open: boolean
+      onClose: () => void
+      title: string
+      closeLabel?: string
+      description?: string
+      className?: string
+      children?: React.ReactNode
+      footer?: React.ReactNode
+    }) => open
+      ? React.createElement(
+        'div',
+        { role: 'dialog', 'aria-label': title, className },
+        React.createElement('h2', null, title),
+        closeLabel ? React.createElement('button', { type: 'button', 'aria-label': closeLabel, onClick: onClose }) : null,
+        description ? React.createElement('p', null, description) : null,
+        children,
+        footer,
+      )
+      : null,
     StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
     Switch: ({ checked, onChange, label, disabled, describedBy }: { checked: boolean; onChange: (n: boolean) => void; label: string; disabled?: boolean; describedBy?: string }) =>
       React.createElement('button', { type: 'button', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'aria-describedby': describedBy, disabled, onClick: () => onChange(!checked) }),
@@ -309,7 +329,7 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     assert.ok(!container.querySelector('[data-dsh-fbcc-settings]'))
     await renderView('page')
 
-    const dirInput = container.querySelector<HTMLInputElement>('input')!
+    assert.ok(!container.querySelector('input'))
     const placeholderSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-placeholder-switch] button[role="switch"]')!
     const promptTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-prompt-input]')!
     const openingTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-opening-input]')!
@@ -325,14 +345,6 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     client.setLocale('zh')
     await renderView('page')
     assert.ok(openingTextarea.value.includes('先阅读上述上下文记录'))
-
-    await act(async () => { dirInput.focus(); setFieldValue(dirInput, '../outside') })
-    await act(async () => { dirInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
-    assert.ok(dirInput.getAttribute('aria-invalid') === 'true' && fakeForm.calls.length === 0)
-
-    await act(async () => { dirInput.focus(); setFieldValue(dirInput, './notes/work/') })
-    await act(async () => { dirInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
-    assert.deepEqual(plain(fakeForm.calls), [{ kind: 'set', field: 'contextDir', value: 'notes/work' }])
 
     // Custom opening -> { mode: 'custom', template }, blank -> { mode: 'disabled' }, Reset -> unset.
     await act(async () => { openingTextarea.focus(); setFieldValue(openingTextarea, 'Custom {{dir}}/') })
@@ -358,66 +370,6 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     await act(async () => { promptTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })) })
     assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'prompt', value: { mode: 'custom', template: 'Custom {{dir}}/' } })
     assert.ok(container.textContent?.includes('会自动追加 .deadbeef / establish'))
-
-    await act(async () => { root!.unmount() })
-    root = undefined
-    client.dispose()
-  } finally {
-    if (root) await act(async () => { root!.unmount() })
-    container.innerHTML = ''
-    document.head.innerHTML = ''
-  }
-})
-
-test('settings contextDir keeps invalid draft on blur and clears error on Escape or Reset', async () => {
-  const container = document.getElementById('root')!
-  let root: Root | undefined
-  try {
-    const fakeForm = createFakeForm()
-    const client = createMockClient({ locale: 'en', form: fakeForm.form })
-    loadClientModule().apply(client.ctx)
-    const entry = client.registeredSlots.get('plugins.bundle.config')!
-    const injected = (entry.options.inject as () => Record<string, unknown>)()
-    root = createRoot(container)
-    await act(async () => {
-      root!.render(React.createElement(entry.Component, {
-        ...injected,
-        view: 'page',
-        t: client.t('dsh-file-based-context-continuation'),
-      }))
-    })
-
-    const dirInput = container.querySelector<HTMLInputElement>('input')!
-    const dirResetBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Reset context folder to default"]')!
-
-    await act(async () => { dirInput.focus(); setFieldValue(dirInput, '../outside') })
-    await act(async () => { dirInput.blur() })
-    assert.equal(dirInput.value, '../outside')
-    assert.equal(dirInput.getAttribute('aria-invalid'), 'true')
-    assert.ok(container.querySelector('[role="alert"]'))
-    assert.equal(fakeForm.calls.length, 0)
-
-    await act(async () => { dirInput.focus() })
-    await act(async () => { dirInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-    assert.equal(dirInput.value, 'tasks')
-    assert.ok(!dirInput.getAttribute('aria-invalid'))
-    assert.ok(!container.querySelector('[role="alert"]'))
-    assert.equal(fakeForm.calls.length, 0)
-
-    await act(async () => { dirInput.focus(); setFieldValue(dirInput, '../outside') })
-    await act(async () => { dirInput.blur() })
-    assert.equal(dirInput.value, '../outside')
-    assert.equal(dirInput.getAttribute('aria-invalid'), 'true')
-    assert.ok(container.querySelector('[role="alert"]'))
-
-    await act(async () => {
-      dirResetBtn.dispatchEvent(new window.Event('pointerdown', { bubbles: true, cancelable: true }))
-      dirResetBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
-    })
-    assert.equal(dirInput.value, 'tasks')
-    assert.ok(!dirInput.getAttribute('aria-invalid'))
-    assert.ok(!container.querySelector('[role="alert"]'))
-    assert.equal(fakeForm.calls.length, 0)
 
     await act(async () => { root!.unmount() })
     root = undefined
@@ -518,21 +470,38 @@ test('/context-continue restricts to root local sessions, searches in zh/en, pic
   }
 })
 
-test('workspace context menu toggles .dsh/context-continuation.json flags, resets to global, and updates reply action', async () => {
+test('workspace context menu toggles .dsh/context-continuation.json flags, edits paths via modal, resets to global, and updates reply action', async () => {
   const container = document.getElementById('root')!
   let root: Root | undefined
+  let overlayRoot: Root | undefined
+  const overlayEl = document.createElement('div')
+  document.body.appendChild(overlayEl)
   let wsConfig: Record<string, unknown> = { contextDir: 'notes', opening: { mode: 'custom', template: 'Workspace {{dir}}/' } }
+  let failNextSet = false
   const routeCalls: Record<string, unknown>[] = []
   const fetchImpl: typeof fetch = async (input, init) => {
     assert.equal(String(input), RECORDS_API_PATH)
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     routeCalls.push(body)
     if (body.action === 'workspace-config-get') {
-      return Response.json({ ok: true, action: 'workspace-config-get', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
+      return Response.json({ ok: true, action: 'workspace-config-get', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
     }
     if (body.action === 'workspace-config-set') {
-      wsConfig = body.reset === true ? {} : { ...wsConfig, ...(body.patch as Record<string, unknown>) }
-      return Response.json({ ok: true, action: 'workspace-config-set', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
+      if (failNextSet) {
+        failNextSet = false
+        return Response.json({ ok: false, reason: 'invalid-input', message: 'Save rejected' }, { status: 400 })
+      }
+      if (body.reset === true) {
+        wsConfig = {}
+      } else {
+        const next: Record<string, unknown> = { ...wsConfig }
+        for (const [k, v] of Object.entries(body.patch as Record<string, unknown>)) {
+          if (v === null) delete next[k]
+          else next[k] = v
+        }
+        wsConfig = next
+      }
+      return Response.json({ ok: true, action: 'workspace-config-set', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
     }
     return Response.json({
       ok: true,
@@ -555,7 +524,7 @@ test('workspace context menu toggles .dsh/context-continuation.json flags, reset
     const target = { workspaceId: 'ws-1', path: '/repo', displayTitle: 'repo' }
     const [parent] = await menu.resolve(target, new AbortController().signal)
     assert.ok(parent.label.includes('工作区设置'))
-    assert.equal(parent.children.find((c: { id: string }) => c.id === 'dir')?.label, '上下文目录：notes')
+    assert.equal(parent.children.find((c: { id: string }) => c.id === 'paths')?.label, '设置路径…')
     const togglePlaceholder = parent.children.find((c: { id: string }) => c.id === 'toggle-placeholder')!
     await togglePlaceholder.run()
     assert.deepEqual(plain(routeCalls.at(-1)), { action: 'workspace-config-set', workspaceId: 'ws-1', patch: { placeholderByDefault: true } })
@@ -587,6 +556,96 @@ test('workspace context menu toggles .dsh/context-continuation.json flags, reset
     await act(async () => { btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
     assert.deepEqual(plain(client.draftInits), [{ prompt: 'Workspace notes/', whenDraftExists: 'append' }])
 
+    // Open paths dialog from submenu and mount shell.overlay entry.
+    const overlayEntry = client.registeredSlots.get('shell.overlay')!
+    const overlayInjected = (overlayEntry.options.inject as () => Record<string, unknown>)()
+    overlayRoot = createRoot(overlayEl)
+    await act(async () => {
+      overlayRoot!.render(React.createElement(overlayEntry.Component, {
+        ...overlayInjected,
+        useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
+        t: client.t('dsh-file-based-context-continuation'),
+      }))
+    })
+    assert.ok(!overlayEl.querySelector('[role="dialog"]'))
+
+    await act(async () => {
+      await afterToggle.children.find((c: { id: string }) => c.id === 'paths')!.run()
+    })
+    const dialog = overlayEl.querySelector('[role="dialog"]')!
+    assert.ok(dialog)
+    let ctxInput = overlayEl.querySelector<HTMLInputElement>('[data-dsh-fbcc-context-dir]')!
+    let arcInput = overlayEl.querySelector<HTMLInputElement>('[data-dsh-fbcc-archive-dir]')!
+    assert.equal(ctxInput.value, 'notes')
+    assert.equal(arcInput.value, '')
+    assert.ok(dialog.textContent?.includes('archive/notes/'))
+
+    const buttonWithText = (label: string) =>
+      [...overlayEl.querySelectorAll('button')].find(el => el.textContent === label)!
+
+    // Live preview updates as valid relative archive root is entered.
+    await act(async () => { setFieldValue(arcInput, 'old') })
+    assert.ok(dialog.textContent?.includes('old/notes/'))
+
+    // Rejects absolute paths, traversal, and overlapping context/archive folders without calling route.
+    const callsBeforeInvalid = routeCalls.length
+    for (const [ctxVal, arcVal, invalidSelector] of [
+      ['/abs', '', '[data-dsh-fbcc-context-dir]'],
+      ['notes', '../escape', '[data-dsh-fbcc-archive-dir]'],
+      ['notes', 'notes', '[data-dsh-fbcc-archive-dir]'],
+      ['archive', '', '[data-dsh-fbcc-archive-dir]'],
+    ] as const) {
+      await act(async () => {
+        setFieldValue(ctxInput, ctxVal)
+        setFieldValue(arcInput, arcVal)
+      })
+      await act(async () => { buttonWithText('保存').dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+      assert.equal(overlayEl.querySelector(invalidSelector)?.getAttribute('aria-invalid'), 'true')
+      assert.ok(overlayEl.querySelector('[role="alert"]'))
+      assert.equal(routeCalls.length, callsBeforeInvalid)
+    }
+
+    // Route failure keeps dialog open with user drafts intact.
+    failNextSet = true
+    await act(async () => {
+      setFieldValue(ctxInput, './notes/')
+      setFieldValue(arcInput, './history/')
+    })
+    await act(async () => { buttonWithText('保存').dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.ok(overlayEl.querySelector('[role="dialog"]'))
+    assert.equal(overlayEl.querySelector<HTMLInputElement>('[data-dsh-fbcc-archive-dir]')?.value, './history/')
+    assert.ok(overlayEl.querySelector('[role="alert"]')?.textContent?.includes('Save rejected'))
+
+    // Valid save normalizes relative paths, closes modal, and shows toast.
+    await act(async () => { buttonWithText('保存').dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.deepEqual(plain(routeCalls.at(-1)), {
+      action: 'workspace-config-set',
+      workspaceId: 'ws-1',
+      patch: { contextDir: 'notes', archiveRootDir: 'history' },
+    })
+    assert.ok(!overlayEl.querySelector('[role="dialog"]'))
+    assert.ok(client.menuNotices.at(-1)?.success === true)
+
+    // Re-open, reset drafts to defaults, and save clears path overrides and updates reply action immediately.
+    const [afterPaths] = await menu.resolve(target, new AbortController().signal)
+    await act(async () => {
+      await afterPaths.children.find((c: { id: string }) => c.id === 'paths')!.run()
+    })
+    ctxInput = overlayEl.querySelector<HTMLInputElement>('[data-dsh-fbcc-context-dir]')!
+    arcInput = overlayEl.querySelector<HTMLInputElement>('[data-dsh-fbcc-archive-dir]')!
+    assert.equal(ctxInput.value, 'notes')
+    assert.equal(arcInput.value, 'history')
+    await act(async () => { buttonWithText('恢复默认').dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.equal(ctxInput.value, '')
+    assert.equal(arcInput.value, '')
+    await act(async () => { buttonWithText('保存').dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.deepEqual(plain(routeCalls.at(-1)), {
+      action: 'workspace-config-set',
+      workspaceId: 'ws-1',
+      patch: { contextDir: null, archiveRootDir: null },
+    })
+    assert.ok(!container.querySelector('[data-dsh-fbcc-trigger]'))
+
     await act(async () => {
       await afterToggle.children.find((c: { id: string }) => c.id === 'global')!.run()
     })
@@ -597,6 +656,8 @@ test('workspace context menu toggles .dsh/context-continuation.json flags, reset
 
     client.dispose()
   } finally {
+    if (overlayRoot) await act(async () => { overlayRoot!.unmount() })
+    overlayEl.remove()
     if (root) await act(async () => { root!.unmount() })
     container.innerHTML = ''
     document.head.innerHTML = ''
@@ -636,6 +697,7 @@ test('client records requests prefer globalThis.__DSH_TRANSPORT__.fetch over glo
         Tooltip: ({ children }: { children: React.ReactElement }) => children,
         Button: 'button',
         Input: 'input',
+        Modal: () => null,
         StateDot: 'span',
         Switch: 'button',
         IconContextInjectionOutlineMedium: () => null,

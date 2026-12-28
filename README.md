@@ -36,17 +36,17 @@ in Schemastery volatile `Config` (no string-equality guessing against built-in d
 
 ## Configuration
 
-Open the plugin detail page in DSH to edit the four live settings (changes apply without restarting):
+Open the plugin detail page in DSH to edit the three global live settings (changes apply without restarting):
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| Context folder | `tasks` | Workspace-relative, nested, POSIX absolute, or Windows drive path. Rejects roots, `..` traversal, quotes, and control characters. |
 | Start new records as placeholders | Off (`false`) | Opt-in `.deadbeef` workflow. When enabled, `context_records` `create` writes `.deadbeef` by default and the built-in prompt switches to placeholder/promotion guidance. |
 | Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. While placeholder mode is on, non-empty custom templates without `{{lifecycle}}` or `.deadbeef` append the placeholder rules automatically. Leave blank to pause prompt injection while keeping the reply action and command. |
 | New chat opening | Active UI language default | Prefilled after `@file` / `@folder/` chips and supports `{{dir}}`. Leave blank to prefill path references only; reset to track the interface language again. |
 
 - **Workspace-level `.dsh/context-continuation.json` menu**: Right-click a sidebar workspace
-  and open **Context continuation** to toggle **Start new records as placeholders**,
+  and open **Context continuation** to open **Set paths…** (relative `contextDir` and `archiveRootDir`
+  with non-overlap validation; blank resets to `tasks` / `archive`), toggle **Start new records as placeholders**,
   **Require record template**, or reset to **Use global default** (removing the file when empty).
   Details and precedence rules live in the shared package design doc.
 

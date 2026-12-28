@@ -37,12 +37,14 @@
   `dryRun`）按 `sandboxPolicy` 校验所有受影响目录（含外部绝对 `contextDir` 及对应归档目录），
   在 `read-only` 或越界 `workspace-write` 时通过 `approval` 请求单次授权；接续动作默认仅新建并打开草稿、
   不自动发送，按住 `⌥`/`Alt` 点击回复按钮可同时归档当前会话。
-- **类型化配置、工作区覆盖与暂停**：详情页设置面板仅编辑全局默认（上下文目录、新建记录默认设为占位、
+- **类型化配置、工作区路径管理与暂停**：详情页设置面板仅编辑全局默认（新建记录默认设为占位、
   系统提示词与新对话开头，其中提示词与新对话开头以 `{ mode: 'builtin' | 'disabled' | 'custom', template? }`
-持久化），所有全局字段随 live volatile `Config` 即时生效。
+持久化），不再提供全局路径管理，所有全局字段随 live volatile `Config` 即时生效。
 侧栏工作区右键菜单「上下文接续」直接读写该工作区的 `.dsh/context-continuation.json`（只传 `workspaceId`，
 由宿主通过 `workspaceRegistry` 解析目录并触发 `system-prompt/change`），
-支持切换「新建记录默认设为占位」「要求存在记录模板」及「使用全局默认」（清空时删除文件）；
+提供**设置路径…**（挂载于 `shell.overlay` 的原生 `Modal`，编辑相对 `contextDir` 与 `archiveRootDir`，
+拒绝绝对路径、`..` 与活跃/归档目录重叠，留空回退默认 `tasks` / `archive`）、
+切换「新建记录默认设为占位」「要求存在记录模板」及「使用全局默认」（清空时删除文件）；
 规则边界与优先级见[共享包 `DESIGN.md`](../../packages/file-based-context-continuation/DESIGN.md#核心不变量)。
 
 ## 边界
@@ -62,12 +64,13 @@
 
 - 默认配置下启用插件，根会话系统提示词包含 `tasks/` 记录与结尾引用要求，根会话可见 `context_records` 工具；
   子智能体会话不包含该段提示词也不可见/不可调用该工具。
-- `context_records` 在任意 `contextDir`（默认 `tasks`、嵌套 `docs/context` 或外部绝对路径）下均能完成 `list`、
-  `create`、`establish`、`archive` 与 `audit`，并在 `read-only` 或外部目录 `workspace-write` 下触发审批门控、
-  拒绝非本地执行宿主。
+- `context_records` 在默认 `tasks` 或工作区 `.dsh/context-continuation.json` 配置的相对 `contextDir`（含嵌
+  套 `docs/context`）与 `archiveRootDir` 下均能完成 `list`、`create`、`establish`、`archive` 与 `audit`，
+  并在 `read-only` 下触发审批门控、拒绝非本地执行宿主。
 - `/context-continue` 在八种语言中均可被搜索命中，
   支持 `popupSelect` 列表选择与 `/context-continue <记录名或短名>` 带参直输，拒绝未知记录与附件且不误发普通聊天消息。
 - 回复未链接指定目录内的文件或子目录（含仅链接 `contextDir` 根目录）时，
   回复动作栏不渲染接续按钮；命中合法链接时渲染按钮，
   点击在同工作区新建会话并按目标类型预填去重 `file` / `folder` 芯片与开头文字（`⌥`/`Alt` 点击尝试归档原会话）。
-- 在详情页修改上下文目录、系统提示词或新对话开头后无需重启即可生效；停用插件后所有注册项全部撤回。
+- 在工作区右键菜单修改相对 `contextDir` / `archiveRootDir` 或在详情页修改全局默认设置后无需重启即可生效；
+  停用插件后所有注册项全部撤回。
