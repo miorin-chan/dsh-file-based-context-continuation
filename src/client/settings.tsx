@@ -12,17 +12,16 @@ import {
   IconRefreshOutlineRegular,
   StateDot,
   Switch,
-  Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   KNOBS_PREVIEW_CLASS,
-  KNOBS_RESET_BUTTON_CLASS,
   KnobRow,
   KnobTextarea,
   KnobsPanel,
+  knobResetButtonProps,
   knobsFeedbackKey,
   knobsFeedbackTone,
   useKnobField,
@@ -44,36 +43,6 @@ export interface SettingsInjected {
 
 type SettingsProps = PluginConfigViewProps & InjectFace<SettingsInjected> & PropsLocale<typeof ENTRY_ID>
 
-function ResetButton({
-  ariaLabel,
-  tooltip,
-  disabled,
-  onReset,
-}: {
-  readonly ariaLabel: string
-  readonly tooltip: string
-  readonly disabled: boolean
-  readonly onReset: () => void
-}): ReactNode {
-  return (
-    <Tooltip label={tooltip} side="bottom" align="end">
-      <Button
-        variant="outline"
-        size="sm"
-        className={KNOBS_RESET_BUTTON_CLASS}
-        aria-label={ariaLabel}
-        disabled={disabled}
-        onPointerDown={(event) => {
-          // Prevent a blur-triggered save on a focused input/textarea from racing the reset click.
-          event.preventDefault()
-        }}
-        onClick={onReset}
-        icon={<IconRefreshOutlineRegular size={14} />}
-      />
-    </Tooltip>
-  )
-}
-
 function TextareaKnobRow({
   icon,
   title,
@@ -87,8 +56,7 @@ function TextareaKnobRow({
   writable,
   tall = false,
   dataAttr,
-  resetAriaLabel,
-  resetTooltip,
+  resetLabel,
   onSave,
   t,
 }: {
@@ -104,8 +72,7 @@ function TextareaKnobRow({
   readonly writable: boolean
   readonly tall?: boolean
   readonly dataAttr: 'data-dsh-fbcc-prompt-input' | 'data-dsh-fbcc-opening-input'
-  readonly resetAriaLabel: string
-  readonly resetTooltip: string
+  readonly resetLabel: string
   readonly onSave: (next: string | null) => Promise<boolean>
   readonly t: SettingsProps['t']
 }): ReactNode {
@@ -144,11 +111,12 @@ function TextareaKnobRow({
       extraCopy={hintText !== undefined ? <p className={KNOBS_PREVIEW_CLASS}>{hintText}</p> : undefined}
       feedback={feedback}
       control={(
-        <ResetButton
-          ariaLabel={resetAriaLabel}
-          tooltip={resetTooltip}
+        <Button
+          {...knobResetButtonProps(resetLabel)}
+          icon={<IconRefreshOutlineRegular />}
           disabled={!canEdit || (!overridden && textDraft.draft === resetValue)}
-          onReset={() => {
+          onPointerDown={textDraft.preventBlurOnPointerDown}
+          onClick={() => {
             textDraft.reset()
             if (overridden) void save.commit(null)
           }}
@@ -266,8 +234,7 @@ function SettingsFormBody({ form, t }: {
         writable={writable}
         tall
         dataAttr="data-dsh-fbcc-prompt-input"
-        resetAriaLabel={t('resetPrompt')}
-        resetTooltip={t('reset')}
+        resetLabel={t('resetPrompt')}
         onSave={next => (next === null ? form.unset('prompt') : form.set('prompt', toTemplateConfig(next)))}
         t={t}
       />
@@ -284,8 +251,7 @@ function SettingsFormBody({ form, t }: {
         status={status}
         writable={writable}
         dataAttr="data-dsh-fbcc-opening-input"
-        resetAriaLabel={t('resetOpening')}
-        resetTooltip={t('reset')}
+        resetLabel={t('resetOpening')}
         onSave={next => (next === null ? form.unset('opening') : form.set('opening', toTemplateConfig(next)))}
         t={t}
       />
