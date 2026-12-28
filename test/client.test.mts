@@ -14,8 +14,7 @@ import {
   installDomEnvironment,
   loadClientBundle,
 } from '@miorin/dsh-plugin-test-kit'
-import { CONTINUE_COMMAND_NAME, RECORDS_API_PATH } from '../lib/dsh.js'
-import { createCommandTest } from '@miorin/dsh-plugin-test-kit/command-test'
+import { RECORDS_API_PATH } from '../lib/dsh.js'
 
 type NarrowSummary = Pick<SessionSummary, 'id' | 'cwd' | 'projectionValues'>
 type NarrowWorkspace = Pick<WorkspaceView, 'workspaceId' | 'path' | 'sessionIds'>
@@ -147,7 +146,6 @@ function createMockClient(opts: {
   locale?: string
   form?: ConfigForm<ContextContinuationConfig>
   createErrorOnce?: Error
-  commandApp?: ReturnType<typeof createCommandTest>
   subagentAddr?: unknown
   remoteHost?: unknown
   withContextMenus?: boolean
@@ -189,13 +187,8 @@ function createMockClient(opts: {
   }
 
   const baseCtx = createTestContext({ activeLocale: opts.locale ?? 'en' })
-  if (opts.commandApp) baseCtx.setService('locale', opts.commandApp.locale)
   if (opts.form) baseCtx.configForms.register('dsh-file-based-context-continuation', opts.form as any)
   else baseCtx.removeService('configForms')
-  if (opts.commandApp) {
-    baseCtx.setService('commandUi', opts.commandApp.commandUi)
-    baseCtx.setService('inputTriggers', opts.commandApp.inputTriggers)
-  }
   if (opts.withContextMenus) {
     baseCtx.setService('contextMenus', {
       register: (entry: typeof registeredMenus[number]) => {
@@ -432,6 +425,11 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     client.setLocale('zh')
     await renderView('page')
     assert.ok(openingTextarea.value.includes('先阅读上述上下文记录'))
+    await act(async () => {
+      openingTextarea.focus()
+      openingTextarea.dispatchEvent(new window.Event('blur', { bubbles: true }))
+    })
+    assert.equal(fakeForm.calls.length, 0)
 
     // Custom opening -> { mode: 'custom', template }, blank -> { mode: 'disabled' }, Reset -> unset.
     await act(async () => { openingTextarea.focus(); setFieldValue(openingTextarea, 'Custom {{dir}}/') })
@@ -465,95 +463,6 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     if (root) await act(async () => { root!.unmount() })
     container.innerHTML = ''
     document.head.innerHTML = ''
-  }
-})
-
-test('/context-continue restricts to root local sessions, searches in zh/en, picks folder chip, and handles direct arguments', async () => {
-  const records = [
-    { name: '2026-11-18-older', title: '更早记录', state: 'active', files: ['README.md'], hasPlaceholder: false },
-    { name: '2026-12-24-auth', title: '登录流程排查', state: 'active', files: ['README.md', 'plan.md'], hasPlaceholder: true },
-    { name: '2026-12-25-legacy', title: '旧归档记录', state: 'archived', files: ['README.md'], hasPlaceholder: false },
-  ]
-  let lastListBody: Record<string, unknown> | undefined
-  const fetchImpl: typeof fetch = async (input, init) => {
-    assert.equal(String(input), RECORDS_API_PATH)
-    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-    if (body.action === 'list') {
-      lastListBody = body
-      const scope = body.scope ?? 'active'
-      const filtered = scope === 'active'
-        ? records.filter(r => r.state !== 'archived')
-        : scope === 'archived'
-          ? records.filter(r => r.state === 'archived')
-          : records
-      return Response.json({ ok: true, action: 'list', contextDir: 'notes', archiveDir: 'archive/notes', scope, records: filtered })
-    }
-    const hit = records.find(r => r.name === body.task || r.name.endsWith(`-${String(body.task)}`))
-    if (!hit) return Response.json({ ok: false, reason: 'not-found', message: 'Not found' }, { status: 404 })
-    const targetPath = hit.state === 'archived' ? `/repo/archive/notes/2026/${hit.name}/` : `/repo/notes/${hit.name}/`
-    const subpath = hit.state === 'archived' ? `2026/${hit.name}/` : `${hit.name}/`
-    return Response.json({
-      ok: true,
-      action: 'handoff',
-      contextDir: 'notes',
-      openingText: body.locale === 'zh' ? DEFAULT_OPENINGS.zh : DEFAULT_OPENINGS.en,
-      targets: [{ kind: 'directory', path: targetPath, subpath, label: `${hit.name}/`, mention: `@${targetPath}` }],
-    })
-  }
-  const app = createCommandTest({ resolveFrom: resolve(import.meta.dirname, '..'), locale: 'zh' })
-  const client = createMockClient({ locale: 'zh', commandApp: app })
-  loadClientModule(fetchImpl).apply(client.ctx)
-  try {
-    client.setSubagent({ mode: 'continuable' })
-    await app.edit('/context-continue')
-    assert.equal(app.rows().find(r => r.name === CONTINUE_COMMAND_NAME), undefined)
-
-    client.setSubagent(undefined)
-    client.setRemoteHost({ id: 'ssh-1', cwd: '/remote' })
-    await app.edit('/context-continue')
-    assert.equal(app.rows().find(r => r.name === CONTINUE_COMMAND_NAME), undefined)
-
-    client.setRemoteHost(null)
-    for (const [locale, query] of [['zh', '/上下文'], ['zh', '/context-continue'], ['en', '/continue']] as const) {
-      await app.setLocale(locale)
-      await app.edit(query)
-      assert.equal(app.rows().find(r => r.highlighted)?.name, CONTINUE_COMMAND_NAME)
-    }
-
-    app.pick(CONTINUE_COMMAND_NAME)
-    await app.flush()
-    await new Promise(r => setTimeout(r, 10))
-    const state = app.popupState()
-    assert.deepEqual(plain(lastListBody), { action: 'list', sessionId: 'session-1' })
-    assert.deepEqual(plain(state.options.map(o => o.id)), ['2026-12-24-auth', '2026-11-18-older'])
-    assert.ok(state.options[0]!.detail?.includes('placeholder'))
-    assert.ok(state.searchLabels.empty.includes('/context-continue'))
-    assert.ok(state.searchLabels.noResults.includes('/context-continue'))
-
-    await app.popup.select(0)
-    await new Promise(r => setTimeout(r, 10))
-    assert.deepEqual(plain(client.openedSessions), ['s-new'])
-    assert.deepEqual(plain(client.addedRefs), [{ source: 'reference', ref: '@/repo/notes/2026-12-24-auth/', label: '2026-12-24-auth/', appearance: 'folder', clipboardText: '@/repo/notes/2026-12-24-auth/' }])
-    assert.deepEqual(plain(client.draftInits), [{ prompt: DEFAULT_OPENINGS.en, whenDraftExists: 'append' }])
-
-    await app.setLocale('zh')
-    await app.edit('/context-continue missing')
-    const claimed = await app.adjudicate()
-    assert.ok(claimed && 'claim' in claimed)
-    assert.equal((await claimed.claim.submit('missing', app.actx, [])).kind, 'error')
-    assert.equal((await claimed.claim.submit('auth', app.actx, [{ id: 'a1' } as never])).kind, 'error')
-    assert.equal(client.createdSessions.length, 1)
-    assert.equal((await claimed.claim.submit('auth', app.actx, [])).kind, 'success')
-    assert.equal(client.createdSessions.length, 2)
-    assert.equal((await claimed.claim.submit('legacy', app.actx, [])).kind, 'success')
-    assert.equal(client.createdSessions.length, 3)
-    assert.deepEqual(
-      plain(client.addedRefs.at(-1)),
-      { source: 'reference', ref: '@/repo/archive/notes/2026/2026-12-25-legacy/', label: '2026-12-25-legacy/', appearance: 'folder', clipboardText: '@/repo/archive/notes/2026/2026-12-25-legacy/' },
-    )
-  } finally {
-    client.dispose()
-    app.dispose()
   }
 })
 

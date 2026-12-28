@@ -21,11 +21,8 @@ export const PROMPT_RETIREMENT = 'The instructions for plugin:dsh-file-based-con
 /** Root-agent tool name managing dated records under the configured context folder. */
 export const TOOL_NAME = 'context_records'
 
-/** Owner-authenticated Host fetch route shared by the `/context-continue` command. */
+/** Owner-authenticated Host fetch route for context record operations and handoff verification. */
 export const RECORDS_API_PATH = '/api/plugins/dsh-file-based-context-continuation/records'
-
-/** Client slash command name opening a fresh session from an active context record. */
-export const CONTINUE_COMMAND_NAME = 'context-continue'
 
 /** Right-sidebar tab type id for the context records manager. */
 export const SIDEBAR_TAB_ID = 'dsh-file-based-context-continuation'

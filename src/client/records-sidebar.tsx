@@ -558,11 +558,11 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
         doFetch,
         { action: 'list', sessionId, scope: 'all', includeDeadbeef: true },
         controller.signal,
-        t('commandLoadFailed'),
+        t('recordsLoadFailed'),
       )
       if (!mountedRef.current || controller.signal.aborted) return
       if (data.ok !== true || !Array.isArray(data.records)) {
-        setLoadError(typeof data.message === 'string' ? data.message : t('commandLoadFailed'))
+        setLoadError(typeof data.message === 'string' ? data.message : t('recordsLoadFailed'))
         return
       }
       const nextRows = data.records.filter(isSidebarRecordRow)
@@ -584,7 +584,7 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
       setLoaded(true)
     } catch (error) {
       if (!mountedRef.current || controller.signal.aborted) return
-      setLoadError(error instanceof Error && error.message.trim() !== '' ? error.message : t('commandLoadFailed'))
+      setLoadError(error instanceof Error && error.message.trim() !== '' ? error.message : t('recordsLoadFailed'))
     } finally {
       if (mountedRef.current && abortRef.current === controller) {
         abortRef.current = null
@@ -617,20 +617,20 @@ function RecordsSidebarTab(props: SidebarTabProps): ReactNode {
       doFetch,
       { action: 'handoff', sessionId, task, ...(activeLocale !== undefined ? { locale: activeLocale } : {}) },
       new AbortController().signal,
-      t('commandLoadFailed'),
+      t('recordsLoadFailed'),
     )
     if (data.ok !== true) {
       setNotice({
         tone: 'error',
         text: data.reason === 'not-found'
-          ? t('commandNotFound', { task })
-          : (typeof data.message === 'string' ? data.message : t('commandLoadFailed')),
+          ? t('recordNotFound', { task })
+          : (typeof data.message === 'string' ? data.message : t('recordsLoadFailed')),
       })
       return false
     }
     const targets = Array.isArray(data.targets) ? data.targets.filter(isMatchedTarget) : []
     if (targets.length === 0) {
-      setNotice({ tone: 'error', text: t('commandEmptyTargets') })
+      setNotice({ tone: 'error', text: t('recordEmptyTargets') })
       return false
     }
     const ok = await continueFromContext({

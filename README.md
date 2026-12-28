@@ -2,7 +2,7 @@
 
 Prompts the model to maintain durable working records in a designated folder (default `tasks`),
 exposes a root-agent `context_records` lifecycle tool for any configured folder,
-and provides both a reply action button and a `/context-continue` slash command to open a fresh session prefilled
+and provides a reply action button and right-sidebar **Context records** view to open a fresh session prefilled
 with native `@file` / `@folder/` path references (never inlining file contents) and an opening prompt.
 
 See [DESIGN.md](DESIGN.md) for product goals and acceptance criteria,
@@ -15,8 +15,8 @@ in [`@miorin/file-based-context-continuation`](../../packages/file-based-context
 - **Default `tasks/` workflow**: Works out of the box with zero customization,
   mirroring a dated `tasks/YYYY-MM-DD-<slug>/README.md` workflow while reusing workspace templates when present.
 - **Root-local boundary only**: Prompt injection, `context_records`, the reply button,
-  and `/context-continue` are all restricted strictly to root sessions on the local execution host (all subagents
-  and remote hosts excluded).
+  and the right-sidebar **Context records** view are all restricted strictly to root sessions
+  on the local execution host (all subagents and remote hosts excluded).
 - **Trailing-cluster link matching & click-time Host verification**:
   Scans the final contiguous citation cluster (ignoring incidental earlier mentions,
   while bridging only single-line colon lead-ins ending in `:` or `：`) while keeping button visibility zero-RPC;
@@ -25,12 +25,9 @@ in [`@miorin/file-based-context-continuation`](../../packages/file-based-context
 - **Typed live configuration**: `prompt` and `opening` persist
   as `{ mode: 'builtin' | 'disabled' | 'custom', template? }` unions
 in Schemastery volatile `Config` (no string-equality guessing against built-in defaults).
-- **One-click reply continuation & `/context-continue` command**: Click the **Continue from context** button
-  on a reply or run `/context-continue` (picker or `/context-continue <record-or-slug>`)
-  to create a new session in the same workspace, insert deduplicated `@file` / `@folder/` references
-  in first-seen order (the `/context-continue` picker lists active records;
-  direct `/context-continue <record-or-slug>` also resolves any formal archived record
-  while excluding `deadbeef/` discards), append the opening prompt, and focus the composer without sending.
+- **One-click reply continuation**: Click the **Continue from context** button on a reply to create a new session
+  in the same workspace, insert deduplicated `@file` / `@folder/` references in first-seen order,
+  append the opening prompt, and focus the composer without sending.
 - **Right-sidebar Context records view**: Open **Context records** from the right-sidebar guide,
   the optional unbound shortcut, or **Manage records** in a workspace's right-click **Context continuation** submenu.
   Browse active and archived records (optionally showing `deadbeef/` discards),
@@ -48,7 +45,7 @@ Open the plugin detail page in DSH to edit the three global live settings (chang
 | Setting | Default | Notes |
 | --- | --- | --- |
 | Start new records as placeholders | Off (`false`) | Opt-in `.deadbeef` workflow. When enabled, `context_records` `create` writes `.deadbeef` by default and the built-in prompt switches to placeholder/promotion guidance. |
-| Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. While placeholder mode is on, non-empty custom templates without `{{lifecycle}}` or `.deadbeef` append the placeholder rules automatically. Leave blank to pause prompt injection while keeping the reply action and command. |
+| Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. While placeholder mode is on, non-empty custom templates without `{{lifecycle}}` or `.deadbeef` append the placeholder rules automatically. Leave blank to pause prompt injection while keeping the reply action and Context records view. |
 | New chat opening | Active UI language default | Prefilled after `@file` / `@folder/` chips and supports `{{dir}}`. Leave blank to prefill path references only; reset to track the interface language again. |
 
 - **Workspace-level `.dsh/context-continuation.json` menu**: Right-click a sidebar workspace
@@ -61,7 +58,7 @@ Open the plugin detail page in DSH to edit the three global live settings (chang
 ## Limitations
 
 - Reply link matching parses only Markdown links; unlinked plain-text paths and paths in code spans are ignored.
-- `context_records` and `/context-continue` operate only on sessions running on the local execution host.
+- `context_records` and the Context records view operate only on sessions running on the local execution host.
 - The Host prompt section leaves `interpolate: false` and expands only `{{dir}}` and `{{lifecycle}}`,
   so custom `{{...}}` braces in user text stay literal and never fail prompt assembly.
 

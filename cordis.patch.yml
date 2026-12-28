@@ -1,9 +1,9 @@
 # Activates the bundle. The Host half injects the configurable system prompt
 # section, disables the auto-generated settings page, exposes the root-only
-# `context_records` tool, and serves the `/context-continue` owner route; the
-# Client half adds the reply continuation action, `/context-continue` slash
-# command, detail-page global settings panel, and workspace right-click menu
-# with the native path-settings Modal.
+# `context_records` tool, and serves the owner-authenticated records route; the
+# Client half adds the reply continuation action, right-sidebar Context records
+# view, detail-page global settings panel, and workspace right-click menu with
+# the native path-settings Modal.
 - insert:
     - id: dsh-file-based-context-continuation
       name: '@miorin/dsh-file-based-context-continuation'

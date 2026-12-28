@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Continuação de contexto por arquivos",
-    "description": "Orienta o modelo a registrar o progresso em uma pasta definida e citar arquivos ou subpastas; adiciona um botão sob a resposta e /context-continue para abrir uma nova sessão preenchida com esses caminhos e uma abertura."
+    "description": "Orienta o modelo a registrar o progresso em uma pasta definida e citar esses caminhos; abra uma nova sessão preenchida pelo botão sob a resposta ou gerencie registros em “Registros de contexto” na barra lateral direita."
   }
 }

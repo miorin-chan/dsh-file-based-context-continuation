@@ -1,7 +1,8 @@
 /**
  * Owner-authenticated Host fetch route sharing `@miorin/file-based-context-continuation/node`
- * record listing and disk-verified path handoff resolution with the Client
- * reply continuation button and `/context-continue` command.
+ * record listing, lifecycle mutations, and disk-verified path handoff
+ * resolution with the Client reply continuation button and right-sidebar
+ * Context records view.
  */
 
 import type { Context } from '@deepseek-ai/cordis'

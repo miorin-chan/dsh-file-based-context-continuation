@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Dateibasierte Kontextfortsetzung",
-    "description": "Weist das Modell an, Arbeitsnotizen in einem festgelegten Ordner abzulegen und Dateien oder Unterordner am Ende zu verlinken; über die Aktion unter der Antwort oder /context-continue starten Sie eine neue Sitzung mit diesen Pfaden und eigenem Einstieg."
+    "description": "Weist das Modell an, Arbeitsnotizen in einem festgelegten Ordner abzulegen und die Pfade am Ende zu verlinken; über die Aktion unter der Antwort starten Sie eine vorbelegte neue Sitzung oder verwalten Einträge rechts unter „Kontexteinträge“."
   }
 }

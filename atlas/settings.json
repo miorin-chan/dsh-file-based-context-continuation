@@ -18,7 +18,7 @@
       "id": "enabled",
       "control": "switch",
       "group": "@miorin/dsh-atlas-profile#sessions",
-      "surface": ["chat", "composer"],
+      "surface": ["chat", "right"],
       "landmark": {
         "anchor": "dsh-file-based-context-continuation",
         "text": {

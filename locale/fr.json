@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Continuation de contexte par fichiers",
-    "description": "Invite le modèle à consigner l’avancement dans un dossier dédié et à citer fichiers ou sous-dossiers ; ajoute un bouton sous la réponse et /context-continue pour ouvrir une nouvelle session préremplie avec ces chemins et une amorce."
+    "description": "Invite le modèle à consigner l’avancement dans un dossier dédié et à citer ces chemins ; ouvrez une nouvelle session préremplie depuis le bouton sous la réponse ou gérez les notes dans « Notes de contexte » à droite."
   }
 }

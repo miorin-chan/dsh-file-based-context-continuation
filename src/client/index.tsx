@@ -9,7 +9,9 @@
  *    localized default) opening prompt.
  * 2. `plugins.bundle.config` settings panel for global `placeholderByDefault`,
  *    `prompt`, and `opening` defaults.
- * 3. Sidebar Workspace right-click submenu and `shell.overlay` native Modal
+ * 3. Right-sidebar Context records view (with guide entry and optional
+ *    unbound toggle shortcut).
+ * 4. Sidebar Workspace right-click submenu and `shell.overlay` native Modal
  *    for per-workspace relative `contextDir` and `archiveRootDir` paths.
  */
 
@@ -19,10 +21,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { ChatConversationViewNode, ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -45,7 +45,6 @@ import {
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME, SIDEBAR_TAB_KIND } from '../lib/dsh.js'
 import { createContinueFromContextAction, postContextRecordsRoute, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
-import { registerContextContinueCommand } from './commands.js'
 import { ContextContinueIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
 import {
@@ -445,17 +444,6 @@ export function apply(ctx: Context): void {
     locale: namespace,
     inject: () => ({ configStore, continueFromContext }),
   }, ContextContinueAction)), `${ENTRY_ID}: assistant action`)
-
-  ctx.inject(['commandUi', 'inputTriggers'], (scope) => {
-    registerContextContinueCommand({
-      locale: ctx.locale,
-      sessions: ctx.sessions,
-      commandUi: scope.commandUi,
-      inputTriggers: scope.inputTriggers,
-      effect: scope.effect.bind(scope),
-      continueFromContext,
-    })
-  })
 
   const pathsDialogStore = createWorkspacePathsDialogStore()
   ctx.effect(() => () => { pathsDialogStore.close() }, `${ENTRY_ID}: workspace paths dialog`)
