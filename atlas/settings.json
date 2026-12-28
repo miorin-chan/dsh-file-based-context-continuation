@@ -2,7 +2,7 @@
   "version": 1,
   "owner": "@miorin/dsh-file-based-context-continuation",
   "flags": {
-    "significantWorkflowChange": {
+    "workflowImpact": {
       "en": "In local main sessions, the agent is prompted by default to create or update task files in your workspace’s tasks/ folder. Simple questions are skipped. You can turn off the prompt in plugin settings.",
       "zh": "在本地主会话中，插件默认提示智能体在工作区的 tasks/ 下新建或更新任务记录文件。简单问答会跳过。可在插件设置中关闭这段提示。",
       "ja": "ローカルのメインセッションでは、既定でワークスペースの tasks/ に作業記録ファイルを作成または更新するようエージェントに指示します。簡単な質問は対象外です。この指示はプラグイン設定で無効にできます。",
