@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "text": {
+    "en": "By default, the agent is prompted to keep notes in your workspace’s tasks/ folder and archive them when the task is complete. Change the folder or turn off the prompt in plugin settings.",
+    "zh": "默认会提示智能体在工作区的 tasks/ 里记录当前任务，并在任务完成后归档记录。可在插件设置中更改目录或关闭这段提示。",
+    "ja": "既定では、ワークスペースの tasks/ に作業を記録し、完了後に記録をアーカイブするようエージェントに指示します。プラグイン設定で保存先の変更や指示の無効化ができます。",
+    "de": "Der Agent wird standardmäßig angewiesen, Aufgaben unter tasks/ im Arbeitsbereich zu dokumentieren und die Einträge nach Abschluss zu archivieren. In den Plugin-Einstellungen können Sie den Ordner ändern oder die Anweisung abschalten.",
+    "es": "Por defecto, se pide al agente que registre la tarea actual en tasks/ del espacio de trabajo y archive las notas al terminar. Puede cambiar la carpeta o desactivar la instrucción en los ajustes del complemento.",
+    "fr": "Par défaut, l’agent est invité à noter la tâche en cours dans le dossier tasks/ de l’espace de travail et à archiver les notes une fois la tâche terminée. Vous pouvez changer de dossier ou désactiver la consigne dans les réglages du plugin.",
+    "pt": "Por padrão, o agente recebe instruções para registrar as tarefas em tasks/ no espaço de trabalho e arquivar os registros ao terminar. Altere a pasta ou desative a instrução nas configurações do plug-in.",
+    "ru": "По умолчанию агент получает указание вести записи в папке tasks/ рабочей области и архивировать их по завершении задачи. В настройках плагина можно сменить папку или отключить указание."
+  }
+}
