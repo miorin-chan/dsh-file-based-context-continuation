@@ -1,6 +1,18 @@
 {
   "version": 1,
   "owner": "@miorin/dsh-file-based-context-continuation",
+  "flags": {
+    "significantWorkflowChange": {
+      "en": "In local main sessions, the agent is prompted by default to create or update task files in your workspace’s tasks/ folder. Simple questions are skipped. You can turn off the prompt in plugin settings.",
+      "zh": "在本地主会话中，插件默认提示智能体在工作区的 tasks/ 下新建或更新任务记录文件。简单问答会跳过。可在插件设置中关闭这段提示。",
+      "ja": "ローカルのメインセッションでは、既定でワークスペースの tasks/ に作業記録ファイルを作成または更新するようエージェントに指示します。簡単な質問は対象外です。この指示はプラグイン設定で無効にできます。",
+      "de": "In lokalen Hauptsitzungen wird der Agent standardmäßig angewiesen, unter tasks/ im Arbeitsbereich Dateien für die Aufgabendokumentation anzulegen oder zu aktualisieren. Einfache Fragen sind ausgenommen. Sie können die Anweisung in den Plugin-Einstellungen abschalten.",
+      "es": "En las sesiones principales locales, se pide al agente por defecto que cree o actualice archivos de seguimiento en la carpeta tasks/ del espacio de trabajo. Se omiten las preguntas sencillas. Puede desactivar la instrucción en los ajustes del complemento.",
+      "fr": "Dans les sessions principales locales, le plugin demande par défaut à l’agent de créer ou de mettre à jour des fichiers de suivi dans le dossier tasks/ de l’espace de travail. Les questions simples sont exclues. Vous pouvez désactiver cette consigne dans les réglages du plugin.",
+      "pt": "Nas sessões principais locais, o plug-in pede por padrão que o agente crie ou atualize arquivos de acompanhamento na pasta tasks/ do espaço de trabalho. Perguntas simples ficam de fora. Você pode desativar a instrução nas configurações do plug-in.",
+      "ru": "В локальных основных сеансах агент по умолчанию получает указание создавать или обновлять файлы с записями о задачах в папке tasks/ рабочей области. Простые вопросы пропускаются. Указание можно отключить в настройках плагина."
+    }
+  },
   "items": [
     {
       "id": "enabled",
