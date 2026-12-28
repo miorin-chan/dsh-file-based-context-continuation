@@ -24,7 +24,7 @@ import {
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID } from '../lib/dsh.js'
 import { postContextRecordsRoute } from './continue.js'
-import { ContextContinueIcon } from './icon.js'
+import { ContextIcon } from './icon.js'
 import { namespace } from './locales.js'
 
 const MENU_ORDER = 260
@@ -193,7 +193,7 @@ export function registerWorkspaceContextMenu(deps: WorkspaceMenuDeps): void {
   deps.effect(() => deps.slots.inject('contextMenu.icon', () => deps.slots.register({
     name: 'contextMenu.icon',
     key: ICON_KEY,
-  }, () => ContextContinueIcon({ size: 16 }))), `${ENTRY_ID}: menu icon`)
+  }, () => ContextIcon({ size: 16 }))), `${ENTRY_ID}: menu icon`)
 
   const primeCurrent = (): void => {
     deps.client.prime(deps.listWorkspaceIds())

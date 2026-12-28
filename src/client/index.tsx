@@ -50,7 +50,7 @@ import {
 import { createRecordsReading } from './reading.js'
 import type { Listing } from './panel-chunk.js'
 import { createContinueFromContextAction, postContextRecordsRoute, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
-import { ContextContinueIcon } from './icon.js'
+import { ContextContinueIcon, ContextIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
 import { ContextContinuationSettings } from './settings.js'
 import { createWorkspaceConfigClient, registerWorkspaceContextMenu } from './workspace-menu.js'
@@ -374,7 +374,7 @@ export function apply(ctx: Context): void {
     storagePrefix: 'fbcc.workbench',
     namespace,
     navLabel: title,
-    Icon: ContextContinueIcon,
+    Icon: ContextIcon,
     icons: { IconPlusOutlineMedium, IconCloseOutlineMedium, IconFolderCloseRegular },
     Tooltip,
     Button,

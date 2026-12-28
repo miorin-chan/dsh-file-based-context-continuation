@@ -37,7 +37,7 @@ import {
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
 import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
-import { ContextContinueIcon } from './icon.js'
+import { ContextIcon } from './icon.js'
 
 export interface SettingsInjected {
   readonly form: ConfigForm<ContextContinuationConfig>
@@ -193,7 +193,7 @@ function SettingsFormBody({ form, preference, t }: SettingsInjected & Pick<Setti
     >
       <KnobRow
         data-dsh-fbcc-workbench-switch=""
-        icon={<ContextContinueIcon size={16} />}
+        icon={<ContextIcon size={16} />}
         title={t('workbenchLabel')}
         description={t('workbenchHint')}
         descriptionId={preferenceDescId}

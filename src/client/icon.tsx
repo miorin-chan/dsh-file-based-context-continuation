@@ -1,17 +1,43 @@
 import type { ReactNode } from 'react'
 
-/**
- * Context-file continuation icon: dog-eared document silhouette with transparent
- * fold/line cutouts paired with the lower-right shrunk Fork geometry shared
- * with `@miorin/dsh-session-mention` and `@miorin/dsh-session-distill`.
- */
-export function ContextContinueIcon({
-  size,
-  className,
-}: {
+interface IconProps {
   readonly size?: number
   readonly className?: string
-} = {}): ReactNode {
+}
+
+/**
+ * Context theme icon: an outline bookmark ribbon marking where a piece of work
+ * left off. Drawn with the 1.3px stroke of the native Medium outline icons so it
+ * sits beside them in menus, settings rows, and the sidebar.
+ * Every non-Fork surface (workbench, sidebar tab, menus, settings) uses it.
+ */
+export function ContextIcon({ size, className }: IconProps = {}): ReactNode {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width={size}
+      height={size}
+      className={className}
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+        d="M4.5 1.75h7a1 1 0 0 1 1 1v11.1l-4.5-3.2-4.5 3.2V2.75a1 1 0 0 1 1-1Z"
+      />
+    </svg>
+  )
+}
+
+/**
+ * Continue-from-context action icon: a solid miniature of the {@link ContextIcon}
+ * bookmark paired with the lower-right shrunk Fork geometry shared with
+ * `@miorin/dsh-session-mention` and `@miorin/dsh-session-distill`.
+ * Reserved for the Fork action that opens a new session from context records.
+ */
+export function ContextContinueIcon({ size, className }: IconProps = {}): ReactNode {
   return (
     <svg
       viewBox="0 0 16 16"
@@ -23,9 +49,7 @@ export function ContextContinueIcon({
     >
       <path
         fill="currentColor"
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M2.2 0.8h3.4l2.1 2.1v3.7a.7.7 0 0 1-.7.7H2.2a.7.7 0 0 1-.7-.7V1.5a.7.7 0 0 1 .7-.7Zm3.05.9v1.55H6.8Zm-2.55 1.8h1.8v.65H2.7Zm0 1.4h3.6v.65H2.7Z"
+        d="M2 .8h4a.5.5 0 0 1 .5.5v5.65a.3.3 0 0 1-.47.25L4 5.85 1.97 7.2a.3.3 0 0 1-.47-.25V1.3a.5.5 0 0 1 .5-.5Z"
       />
       <g stroke="currentColor" strokeLinecap="round">
         <path d="M3.5 9.5H8q1.1 0 2.1-1l2.2-2.1M8 9.5q1.1 0 2.1 1l2.2 2.1" />
