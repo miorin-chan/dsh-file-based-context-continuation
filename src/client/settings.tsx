@@ -3,7 +3,7 @@
  * `@miorin/dsh-plugin-knobs-ui` and `@deepseek-ai/dsh-client-ui-primitives`.
  */
 
-import { useCallback, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   Button,
   IconContextInjectionOutlineMedium,
@@ -233,6 +233,10 @@ function SettingsFormBody({ form, t }: {
     draft.trim() === '' ? { mode: 'disabled' } : { mode: 'custom', template: draft }
 
   const [dirError, setDirError] = useState<ContextDirError | null>(null)
+
+  useEffect(() => {
+    setDirError(null)
+  }, [configuredDir])
 
   const saveDir = useKnobSave<string | null>(next =>
     next === null ? form.unset('contextDir') : form.set('contextDir', next),

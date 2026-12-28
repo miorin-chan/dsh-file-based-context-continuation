@@ -15,7 +15,7 @@ import {
   loadClientBundle,
 } from '@miorin/dsh-plugin-test-kit'
 import { CONTINUE_COMMAND_NAME, RECORDS_API_PATH } from '../lib/dsh.js'
-import { createCommandTest } from './command-test.mts'
+import { createCommandTest } from '@miorin/dsh-plugin-test-kit/command-test'
 
 type NarrowSummary = Pick<SessionSummary, 'id' | 'cwd' | 'projectionValues'>
 type NarrowWorkspace = Pick<WorkspaceView, 'workspaceId' | 'path' | 'sessionIds'>
@@ -358,6 +358,66 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     await act(async () => { promptTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })) })
     assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'prompt', value: { mode: 'custom', template: 'Custom {{dir}}/' } })
     assert.ok(container.textContent?.includes('会自动追加 .deadbeef / establish'))
+
+    await act(async () => { root!.unmount() })
+    root = undefined
+    client.dispose()
+  } finally {
+    if (root) await act(async () => { root!.unmount() })
+    container.innerHTML = ''
+    document.head.innerHTML = ''
+  }
+})
+
+test('settings contextDir keeps invalid draft on blur and clears error on Escape or Reset', async () => {
+  const container = document.getElementById('root')!
+  let root: Root | undefined
+  try {
+    const fakeForm = createFakeForm()
+    const client = createMockClient({ locale: 'en', form: fakeForm.form })
+    loadClientModule().apply(client.ctx)
+    const entry = client.registeredSlots.get('plugins.bundle.config')!
+    const injected = (entry.options.inject as () => Record<string, unknown>)()
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(React.createElement(entry.Component, {
+        ...injected,
+        view: 'page',
+        t: client.t('dsh-file-based-context-continuation'),
+      }))
+    })
+
+    const dirInput = container.querySelector<HTMLInputElement>('input')!
+    const dirResetBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Reset context folder to default"]')!
+
+    await act(async () => { dirInput.focus(); setFieldValue(dirInput, '../outside') })
+    await act(async () => { dirInput.blur() })
+    assert.equal(dirInput.value, '../outside')
+    assert.equal(dirInput.getAttribute('aria-invalid'), 'true')
+    assert.ok(container.querySelector('[role="alert"]'))
+    assert.equal(fakeForm.calls.length, 0)
+
+    await act(async () => { dirInput.focus() })
+    await act(async () => { dirInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    assert.equal(dirInput.value, 'tasks')
+    assert.ok(!dirInput.getAttribute('aria-invalid'))
+    assert.ok(!container.querySelector('[role="alert"]'))
+    assert.equal(fakeForm.calls.length, 0)
+
+    await act(async () => { dirInput.focus(); setFieldValue(dirInput, '../outside') })
+    await act(async () => { dirInput.blur() })
+    assert.equal(dirInput.value, '../outside')
+    assert.equal(dirInput.getAttribute('aria-invalid'), 'true')
+    assert.ok(container.querySelector('[role="alert"]'))
+
+    await act(async () => {
+      dirResetBtn.dispatchEvent(new window.Event('pointerdown', { bubbles: true, cancelable: true }))
+      dirResetBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    })
+    assert.equal(dirInput.value, 'tasks')
+    assert.ok(!dirInput.getAttribute('aria-invalid'))
+    assert.ok(!container.querySelector('[role="alert"]'))
+    assert.equal(fakeForm.calls.length, 0)
 
     await act(async () => { root!.unmount() })
     root = undefined
