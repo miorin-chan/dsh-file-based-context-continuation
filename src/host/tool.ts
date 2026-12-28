@@ -89,7 +89,7 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
 export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefinition {
   async function checkMutationPolicy(params: {
     readonly agent: Agent
-    readonly action: 'create' | 'establish' | 'archive'
+    readonly action: 'create' | 'establish' | 'archive' | 'restore'
     readonly rootDir: string
     readonly contextDir: string
     readonly archiveRootDir?: string
@@ -109,7 +109,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       contextDir: params.contextDir,
       archiveRootDir: params.archiveRootDir,
     })
-    const touched = params.action === 'archive'
+    const touched = params.action === 'archive' || params.action === 'restore'
       ? [paths.contextDirAbs, paths.archiveBaseAbs]
       : [paths.contextDirAbs]
 
@@ -148,7 +148,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
 
   return {
     name: TOOL_NAME,
-    description: 'Manage dated working-record directories in the configured context folder (list, create, establish, archive, or audit).',
+    description: 'Manage dated working-record directories in the configured context folder (list, create, establish, archive, restore, or audit).',
     parameters: CONTEXT_RECORDS_PARAMETERS_SCHEMA as unknown as Record<string, unknown>,
     output: {
       schema: OUTPUT_SCHEMA,
@@ -164,6 +164,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
         case 'create':
         case 'establish':
         case 'archive':
+        case 'restore':
           return parsed.value.dryRun === true
       }
     },
@@ -176,6 +177,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
         case 'create': return { card: 'generic', title: `Create record: ${parsed.value.slug}`, kind: 'edit' }
         case 'establish': return { card: 'generic', title: `Establish record: ${parsed.value.task}`, kind: 'edit' }
         case 'archive': return { card: 'generic', title: `Archive record: ${parsed.value.task}`, kind: 'move' }
+        case 'restore': return { card: 'generic', title: `Restore record: ${parsed.value.task}`, kind: 'move' }
       }
     },
     async execute(raw: unknown, exec: ToolRunContext): Promise<ToolValue> {
@@ -211,8 +213,12 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       }
       const effective = resolveEffectiveContextConfig({ rootDir, global: globalConfig })
       const args = parsed.value
-      const isMutation = (args.action === 'create' || args.action === 'establish' || args.action === 'archive')
-        && args.dryRun !== true
+      const isMutation = (
+        args.action === 'create'
+        || args.action === 'establish'
+        || args.action === 'archive'
+        || args.action === 'restore'
+      ) && args.dryRun !== true
 
       if (isMutation) {
         const denied = await checkMutationPolicy({

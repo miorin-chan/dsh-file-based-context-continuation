@@ -26,12 +26,15 @@ import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-shortcuts/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import { createLazyTransportFetch } from '@miorin/dsh-http-bridge/client'
 import {
   DEFAULT_CONFIG,
   DEFAULT_CONTEXT_DIR,
@@ -40,11 +43,17 @@ import {
   type ContextContinuationConfig,
   type MatchedContextTarget,
 } from '@miorin/file-based-context-continuation/core'
-import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
-import { createContinueFromContextAction, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
+import { ENTRY_ID, PACKAGE_NAME, SIDEBAR_TAB_KIND } from '../lib/dsh.js'
+import { createContinueFromContextAction, postContextRecordsRoute, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
 import { registerContextContinueCommand } from './commands.js'
 import { ContextContinueIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
+import {
+  RECORDS_SIDEBAR_STYLES,
+  registerRecordsSidebar,
+  registerRecordsSidebarShortcut,
+  scheduleSidebarRecordsOpen,
+} from './records-sidebar.js'
 import { ContextContinuationSettings } from './settings.js'
 import { createWorkspaceConfigClient, registerWorkspaceContextMenu, type ConfigMirrorSnapshot } from './workspace-menu.js'
 import { WorkspacePathsOverlay, createWorkspacePathsDialogStore } from './workspace-paths-modal.js'
@@ -100,7 +109,7 @@ const STYLES = `
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
-`
+${RECORDS_SIDEBAR_STYLES}`
 
 function isAssistantStepNode(node: ChatConversationViewNode): node is ChatNode<'assistant-step'> {
   return node.kind === 'assistant-step'
@@ -136,7 +145,8 @@ interface ActionInjected {
   readonly configStore: {
     readonly subscribe: (listener: () => void) => () => void
     readonly getSnapshot: () => ConfigMirrorSnapshot
-    readonly getForWorkspace: (workspaceId: WorkspaceId | undefined) => ConfigMirrorSnapshot
+    readonly getForTarget: (workspaceId: WorkspaceId | undefined, sessionId: SessionId) => ConfigMirrorSnapshot
+    readonly ensureSessionConfig: (sessionId: SessionId) => void
   }
   readonly continueFromContext: ReturnType<typeof createContinueFromContextAction>
 }
@@ -241,10 +251,14 @@ function ContextContinueAction(props: ActionProps): ReactNode {
   const subagent = useSession(state => state.subagent)
   const remoteHost = useProjection?.('workingDirectoryHost')
   const workspace = useWorkspaces(state => state.items.find(item => item.sessionIds.includes(sessionId)))
+  const eligibleStandalone = subagent === null && (remoteHost === undefined || remoteHost === null) && workspace === undefined
+  useEffect(() => {
+    if (eligibleStandalone) configStore.ensureSessionConfig(sessionId)
+  }, [eligibleStandalone, configStore, sessionId])
   const config = useSyncExternalStore(
     configStore.subscribe,
-    () => configStore.getForWorkspace(workspace?.workspaceId),
-    () => configStore.getForWorkspace(workspace?.workspaceId),
+    () => configStore.getForTarget(workspace?.workspaceId, sessionId),
+    () => configStore.getForTarget(workspace?.workspaceId, sessionId),
   )
   const archived = useWorkspaces(state => state.archivedSessionIds.includes(sessionId))
   const canArchive = useAccess('workspace/archiveSession') && !archived
@@ -299,6 +313,7 @@ export function apply(ctx: Context): void {
   const actionLifetime = new AbortController()
   ctx.effect(() => () => { actionLifetime.abort() }, `${ENTRY_ID}: action lifetime`)
   const continueFromContext = createContinueFromContextAction(ctx, actionLifetime.signal)
+  const doFetch = createLazyTransportFetch()
   const workspaceConfigClient = createWorkspaceConfigClient({
     signal: actionLifetime.signal,
     loadFailedText: () => ctx.locale.bind(namespace)('workspaceMenuUnavailable'),
@@ -308,6 +323,8 @@ export function apply(ctx: Context): void {
   let currentGlobalPlaceholder = DEFAULT_CONFIG.placeholderByDefault
   let currentConfig: ConfigMirrorSnapshot = DEFAULT_MIRROR
   const mergedConfigCache = new Map<string, ConfigMirrorSnapshot>()
+  const sessionConfigCache = new Map<string, ConfigMirrorSnapshot>()
+  const sessionConfigInflight = new Set<string>()
   const configListeners = new Set<() => void>()
 
   const notifyConfig = (): void => {
@@ -328,14 +345,61 @@ export function apply(ctx: Context): void {
 
   ctx.effect(() => workspaceConfigClient.subscribe(notifyConfig), `${ENTRY_ID}: workspace config mirror`)
 
+  // Re-validate primed workspace configs on window focus (throttled to >= 2000 ms).
+  ctx.effect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return () => {}
+    let lastRefreshAt = 0
+    const onFocus = (): void => {
+      if (actionLifetime.signal.aborted) return
+      const now = Date.now()
+      if (now - lastRefreshAt < 2000) return
+      lastRefreshAt = now
+      const ids = ctx.workspaces.list.getSnapshot().items.map(item => item.workspaceId)
+      for (const id of ids) {
+        if (workspaceConfigClient.get(id) !== undefined) {
+          workspaceConfigClient.load(id, { fresh: true }).catch(() => undefined)
+        }
+      }
+    }
+    window.addEventListener('focus', onFocus)
+    return () => { window.removeEventListener('focus', onFocus) }
+  }, `${ENTRY_ID}: window focus config refresh`)
+
+  const ensureSessionConfig = (sessionId: SessionId): void => {
+    if (actionLifetime.signal.aborted || sessionConfigCache.has(sessionId) || sessionConfigInflight.has(sessionId)) return
+    sessionConfigInflight.add(sessionId)
+    postContextRecordsRoute(
+      doFetch,
+      { action: 'session-config-get', sessionId },
+      actionLifetime.signal,
+      '',
+    ).then((data) => {
+      if (actionLifetime.signal.aborted || data.ok !== true) return
+      const eff = data.effective as { readonly contextDir?: unknown; readonly placeholderByDefault?: unknown } | undefined
+      if (eff && typeof eff.contextDir === 'string') {
+        const next: ConfigMirrorSnapshot = {
+          contextDir: eff.contextDir,
+          placeholderByDefault: typeof eff.placeholderByDefault === 'boolean' ? eff.placeholderByDefault : currentGlobalPlaceholder,
+        }
+        const prev = sessionConfigCache.get(sessionId)
+        if (prev?.contextDir !== next.contextDir || prev.placeholderByDefault !== next.placeholderByDefault) {
+          sessionConfigCache.set(sessionId, next)
+          notifyConfig()
+        }
+      }
+    }).catch(() => undefined).finally(() => {
+      sessionConfigInflight.delete(sessionId)
+    })
+  }
+
   const configStore = {
     subscribe(listener: () => void): (() => void) {
       configListeners.add(listener)
       return () => { configListeners.delete(listener) }
     },
     getSnapshot: (): ConfigMirrorSnapshot => currentConfig,
-    getForWorkspace(workspaceId: WorkspaceId | undefined): ConfigMirrorSnapshot {
-      if (workspaceId === undefined) return currentConfig
+    getForTarget(workspaceId: WorkspaceId | undefined, sessionId: SessionId): ConfigMirrorSnapshot {
+      if (workspaceId === undefined) return sessionConfigCache.get(sessionId) ?? currentConfig
       const wsCfg = workspaceConfigClient.get(workspaceId)
       if (wsCfg === undefined) return currentConfig
       const cached = mergedConfigCache.get(workspaceId)
@@ -347,6 +411,7 @@ export function apply(ctx: Context): void {
       mergedConfigCache.set(workspaceId, merged)
       return merged
     },
+    ensureSessionConfig,
   }
 
   ctx.inject(['slots', 'locale', 'configForms'], (scope) => {
@@ -395,6 +460,94 @@ export function apply(ctx: Context): void {
   const pathsDialogStore = createWorkspacePathsDialogStore()
   ctx.effect(() => () => { pathsDialogStore.close() }, `${ENTRY_ID}: workspace paths dialog`)
 
+  let activeSidebarRight: Pick<Context['sidebarRight'], 'mounted' | 'openTab'> | undefined
+  let cancelPendingOpen: (() => void) | undefined
+  ctx.effect(() => () => {
+    cancelPendingOpen?.()
+    cancelPendingOpen = undefined
+  }, `${ENTRY_ID}: pending sidebar open`)
+
+  ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
+    const sidebarRight = scope.sidebarRight
+    activeSidebarRight = sidebarRight
+    scope.effect(() => () => {
+      if (activeSidebarRight === sidebarRight) activeSidebarRight = undefined
+    }, `${ENTRY_ID}: sidebar ref`)
+    registerRecordsSidebar({
+      locale: ctx.locale,
+      slots: ctx.slots,
+      sidebarRightTabs: scope.sidebarRightTabs,
+      effect: scope.effect.bind(scope),
+      continueFromContext,
+      getDefaultContextDir: (wsId, sid) => configStore.getForTarget(wsId as WorkspaceId | undefined, sid).contextDir,
+      onEffectiveConfig: (update) => {
+        if (update.workspaceId !== undefined) {
+          const cached = workspaceConfigClient.get(update.workspaceId)
+          if (
+            cached === undefined
+            || (cached.contextDir ?? DEFAULT_CONTEXT_DIR) !== update.contextDir
+            || (update.archiveRootDir !== undefined && (cached.archiveRootDir ?? 'archive') !== update.archiveRootDir)
+            || (update.placeholderByDefault !== undefined && (cached.placeholderByDefault ?? currentGlobalPlaceholder) !== update.placeholderByDefault)
+          ) {
+            workspaceConfigClient.load(update.workspaceId, { fresh: true }).catch(() => undefined)
+          }
+        } else {
+          const prev = sessionConfigCache.get(update.sessionId)
+          const next: ConfigMirrorSnapshot = {
+            contextDir: update.contextDir,
+            placeholderByDefault: update.placeholderByDefault ?? currentGlobalPlaceholder,
+          }
+          if (prev?.contextDir !== next.contextDir || prev.placeholderByDefault !== next.placeholderByDefault) {
+            sessionConfigCache.set(update.sessionId, next)
+            notifyConfig()
+          }
+        }
+      },
+    })
+  })
+
+  ctx.inject(['shortcuts', 'sidebarRight'], (scope) => {
+    registerRecordsSidebarShortcut({
+      locale: ctx.locale,
+      shortcuts: scope.shortcuts,
+      sidebarRight: scope.sidebarRight,
+      sessions: ctx.sessions,
+      effect: scope.effect.bind(scope),
+    })
+  })
+
+  const openRecordsView = async (workspaceId: WorkspaceId): Promise<void> => {
+    const sidebarRight = activeSidebarRight
+    if (sidebarRight === undefined) return
+    const wsSnapshot = ctx.workspaces.list.getSnapshot()
+    const workspace = wsSnapshot.items.find(item => item.workspaceId === workspaceId)
+    if (workspace === undefined) return
+    const archivedIds = new Set(wsSnapshot.archivedSessionIds)
+    const mounted = sidebarRight.mounted.getSnapshot()
+    if (
+      mounted !== undefined
+      && workspace.sessionIds.includes(mounted)
+      && ctx.sessions.subagentAddress(mounted) === undefined
+      && !archivedIds.has(mounted)
+    ) {
+      sidebarRight.openTab(SIDEBAR_TAB_KIND)
+      return
+    }
+    const sessionsById = ctx.sessions.list.getSnapshot().byId
+    const candidates = workspace.sessionIds
+      .filter(id => !archivedIds.has(id) && ctx.sessions.subagentAddress(id) === undefined)
+      .sort((a, b) => {
+        const at = (Object.hasOwn(sessionsById, a) ? sessionsById[a]?.updatedAt : undefined) ?? 0
+        const bt = (Object.hasOwn(sessionsById, b) ? sessionsById[b]?.updatedAt : undefined) ?? 0
+        return bt - at
+      })
+    const targetId = candidates[0] ?? await ctx.sessions.create({ workspaceId })
+    if (actionLifetime.signal.aborted || activeSidebarRight !== sidebarRight) return
+    ctx.uiWorkspace.openSession(targetId)
+    cancelPendingOpen?.()
+    cancelPendingOpen = scheduleSidebarRecordsOpen(sidebarRight, targetId)
+  }
+
   ctx.inject(['contextMenus'], (scope) => {
     const list = ctx.workspaces.list as { subscribe?: (listener: () => void) => () => void }
     const listWorkspaceIds = () => ctx.workspaces.list.getSnapshot().items.map(item => item.workspaceId)
@@ -406,6 +559,8 @@ export function apply(ctx: Context): void {
       client: workspaceConfigClient,
       getGlobalPlaceholderByDefault: () => currentGlobalPlaceholder,
       openPathsDialog: request => { pathsDialogStore.open(request) },
+      openRecordsView: workspaceId => openRecordsView(workspaceId),
+      canOpenRecordsView: () => activeSidebarRight !== undefined,
       listWorkspaceIds,
       subscribeWorkspaces: typeof list.subscribe === 'function' ? listener => list.subscribe!(listener) : undefined,
     })

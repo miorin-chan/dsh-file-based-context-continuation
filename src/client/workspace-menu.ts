@@ -168,6 +168,8 @@ export interface WorkspaceMenuDeps {
     readonly workspaceId: WorkspaceId
     readonly initialConfig: WorkspaceContextConfig
   }) => void
+  readonly openRecordsView?: (workspaceId: WorkspaceId) => void | Promise<void>
+  readonly canOpenRecordsView?: () => boolean
   readonly listWorkspaceIds: () => readonly WorkspaceId[]
   readonly subscribeWorkspaces?: (listener: () => void) => () => void
 }
@@ -226,11 +228,19 @@ export function registerWorkspaceContextMenu(deps: WorkspaceMenuDeps): void {
       const effectiveRequireTemplate = wsCfg.requireTemplate ?? false
       const stateLabel = hasOverrides ? t('workspaceMenuStateCustom') : t('workspaceMenuStateGlobal')
 
+      const showManageRecords = deps.openRecordsView !== undefined && (deps.canOpenRecordsView?.() ?? true)
       const children: MenuAction[] = [
+        ...(showManageRecords ? [{
+          id: 'manage-records',
+          label: t('workspaceMenuManageRecords'),
+          icon: { key: ICON_KEY },
+          failureLabel: t('workspaceMenuFailed'),
+          run: () => deps.openRecordsView!(target.workspaceId),
+        } satisfies MenuAction] : []),
         {
           id: 'global',
           label: t('workspaceMenuUseGlobal'),
-          icon: { key: ICON_KEY },
+          ...(showManageRecords ? { separatorBefore: true } : { icon: { key: ICON_KEY } }),
           ...(hasOverrides ? {} : { disabled: true }),
           failureLabel: t('workspaceMenuFailed'),
           run: () => saveReset(target),

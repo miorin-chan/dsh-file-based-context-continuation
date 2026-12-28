@@ -20,11 +20,13 @@ import {
 import {
   createContextContinuationService,
   httpStatusForContextErrorCode,
+  parseContextRecordsArgs,
   parseHandoffArgs,
   readWorkspaceContextConfig,
   resolveEffectiveContextConfig,
   toContextContinuationError,
   writeWorkspaceContextConfig,
+  type ParsedContextRecordsArgs,
   type ParsedHandoffArgs,
 } from '@miorin/file-based-context-continuation/node'
 import { jsonResponse, readJsonObjectBody, registerFetchRoute } from '@miorin/dsh-http-bridge/host'
@@ -147,16 +149,42 @@ export function registerContextRecordsRoute(
       if (typeof sessionId !== 'string' || sessionId.trim() === '' || sessionId.includes('\0')) {
         return json({ ok: false, reason: 'invalid', message: 'Missing or invalid sessionId.' }, 400)
       }
-      if (action !== 'list' && action !== 'handoff') {
-        return json({ ok: false, reason: 'invalid', message: 'action must be "list", "handoff", "workspace-config-get", or "workspace-config-set".' }, 400)
+      if (
+        action !== 'list'
+        && action !== 'handoff'
+        && action !== 'archive'
+        && action !== 'restore'
+        && action !== 'session-config-get'
+      ) {
+        return json({
+          ok: false,
+          reason: 'invalid',
+          message: 'action must be "list", "handoff", "archive", "restore", "session-config-get", "workspace-config-get", or "workspace-config-set".',
+        }, 400)
       }
 
-      if (action === 'list') {
+      if (action === 'session-config-get') {
         for (const key of Object.keys(body)) {
           if (key !== 'action' && key !== 'sessionId') {
-            return json({ ok: false, reason: 'invalid', message: `Unsupported argument "${key}" for action "list".` }, 400)
+            return json({ ok: false, reason: 'invalid', message: `Unsupported argument "${key}" for action "session-config-get".` }, 400)
           }
         }
+      }
+
+      let parsedRecordsArgs: ParsedContextRecordsArgs | undefined
+      if (action === 'list' || action === 'archive' || action === 'restore') {
+        const recordBody: Record<string, unknown> = {}
+        for (const [key, value] of Object.entries(body)) {
+          if (key !== 'sessionId') recordBody[key] = value
+        }
+        const parsed = parseContextRecordsArgs(
+          recordBody,
+          action === 'list' ? { allowIncludeDeadbeef: true } : undefined,
+        )
+        if (!parsed.ok) {
+          return json({ ok: false, reason: 'invalid', message: parsed.message }, 400)
+        }
+        parsedRecordsArgs = parsed.value
       }
 
       let parsedHandoff: ParsedHandoffArgs | undefined
@@ -205,6 +233,21 @@ export function registerContextRecordsRoute(
       }
 
       const globalConfig = options.getGlobalConfig()
+      const effective = resolveEffectiveContextConfig({ rootDir, global: globalConfig })
+      if (action === 'session-config-get') {
+        return json({
+          ok: true,
+          action: 'session-config-get',
+          rootDir,
+          effective: {
+            contextDir: effective.contextDir,
+            archiveRootDir: effective.archiveRootDir ?? DEFAULT_ARCHIVE_DIR,
+            placeholderByDefault: effective.placeholderByDefault,
+            requireTemplate: effective.requireTemplate,
+            opening: effective.opening,
+          },
+        })
+      }
       const service = createContextContinuationService({
         rootDir,
         ...globalConfig,
@@ -212,7 +255,19 @@ export function registerContextRecordsRoute(
       })
       try {
         if (action === 'list') {
-          return json(await service.executeRecords({ action: 'list' }, undefined, { signal }))
+          const result = await service.executeRecords(parsedRecordsArgs!, undefined, { signal })
+          return json({
+            ...result,
+            rootDir,
+            effective: {
+              contextDir: effective.contextDir,
+              archiveRootDir: effective.archiveRootDir ?? DEFAULT_ARCHIVE_DIR,
+              placeholderByDefault: effective.placeholderByDefault,
+            },
+          })
+        }
+        if (action === 'archive' || action === 'restore') {
+          return json(await service.executeRecords(parsedRecordsArgs!, undefined, { signal }))
         }
         return json(service.prepareHandoff(parsedHandoff!))
       } catch (error) {

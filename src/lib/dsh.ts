@@ -26,3 +26,18 @@ export const RECORDS_API_PATH = '/api/plugins/dsh-file-based-context-continuatio
 
 /** Client slash command name opening a fresh session from an active context record. */
 export const CONTINUE_COMMAND_NAME = 'context-continue'
+
+/** Right-sidebar tab type id for the context records manager. */
+export const SIDEBAR_TAB_ID = 'dsh-file-based-context-continuation'
+
+/** Right-sidebar tab kind discriminator for opening the context records manager. */
+export const SIDEBAR_TAB_KIND = 'context-records'
+
+/** Right-sidebar guide entry id for the context records manager. */
+export const SIDEBAR_GUIDE_ID = 'context-records'
+
+/** Right-sidebar guide entry order (after Files=10, VCS=15, Terminal=20). */
+export const SIDEBAR_GUIDE_ORDER = 25
+
+/** Default-unbound shortcut command id toggling the context records right-sidebar view. */
+export const SIDEBAR_SHORTCUT_ID = 'context-continuation.view.toggle'

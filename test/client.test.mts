@@ -46,9 +46,41 @@ function loadClientModule(fetchImpl: typeof fetch = fetch) {
     Button: React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & { icon?: React.ReactNode; variant?: string; size?: string }>(
       ({ icon: i, variant: _v, size: _s, children, ...rest }, ref) => React.createElement('button', { ...rest, ref, type: rest.type ?? 'button' }, i, children),
     ),
+    Checkbox: ({ checked, onChange, label, disabled, className }: { checked: boolean; onChange: (n: boolean) => void; label: string; disabled?: boolean; className?: string }) =>
+      React.createElement(
+        'label',
+        { className },
+        React.createElement('input', { type: 'checkbox', checked, disabled, 'aria-label': label, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.checked) }),
+        label,
+      ),
     Input: React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement> & { size?: string }>(
       ({ size: _s, ...rest }, ref) => React.createElement('input', { ...rest, ref }),
     ),
+    SegmentedControl: ({ id, value, options, onChange, label, className }: {
+      id: string
+      value: string
+      options: readonly { value: string; label: string; disabled?: boolean }[]
+      onChange: (next: string) => void
+      label: string
+      className?: string
+    }) => React.createElement(
+      'div',
+      { id, role: 'tablist', 'aria-label': label, className },
+      ...options.map(opt => React.createElement(
+        'button',
+        {
+          key: opt.value,
+          type: 'button',
+          role: 'tab',
+          'aria-selected': opt.value === value,
+          disabled: opt.disabled,
+          onClick: () => { if (opt.value !== value) onChange(opt.value) },
+        },
+        opt.label,
+      )),
+    ),
+    Tag: ({ tone, className, children }: { tone?: string; className?: string; children?: React.ReactNode }) =>
+      React.createElement('span', { className, 'data-tag-tone': tone }, children),
     Modal: ({ open, onClose, title, closeLabel, description, className, children, footer }: {
       open: boolean
       onClose: () => void
@@ -119,11 +151,23 @@ function createMockClient(opts: {
   subagentAddr?: unknown
   remoteHost?: unknown
   withContextMenus?: boolean
+  withSidebarRight?: boolean
+  withShortcuts?: boolean
+  mountedSession?: string | undefined
 }) {
   let subagentAddr = opts.subagentAddr
   let remoteHost = opts.remoteHost
+  let mountedSession: string | undefined = opts.mountedSession ?? 's-source'
+  let sidebarExpanded = false
+  let sidebarActiveKind: string | undefined
+  const mountedListeners = new Set<() => void>()
   const registeredMenus: { id: string; target: string; order: number; resolve: (t: unknown, s: AbortSignal) => Promise<any[]> }[] = []
   const menuNotices: { text: string; success?: boolean }[] = []
+  const registeredTabs: Record<string, any>[] = []
+  const openedTabs: string[] = []
+  const openedResources: { address: string; options?: unknown }[] = []
+  const registeredShortcuts: Record<string, any>[] = []
+  let toggleExpandedCalls = 0
   const createdSessions: Record<string, unknown>[] = []
   const addedRefs: unknown[] = []
   const draftInits: unknown[] = []
@@ -136,8 +180,8 @@ function createMockClient(opts: {
     items: [{ workspaceId: 'ws-1', path: '/repo', sessionIds: ['s-source'] } satisfies NarrowWorkspace],
     archivedSessionIds: [] as string[],
   }
-  const sessionsListState: { byId: Record<string, NarrowSummary> } = {
-    byId: { 's-source': { id: 's-source', cwd: '/repo', projectionValues: { agentPreset: 'coder' } } satisfies NarrowSummary },
+  const sessionsListState: { byId: Record<string, NarrowSummary & { updatedAt?: number }> } = {
+    byId: { 's-source': { id: 's-source', cwd: '/repo', projectionValues: { agentPreset: 'coder' }, updatedAt: 100 } satisfies NarrowSummary & { updatedAt?: number } },
   }
   const sharedSession = {
     id: 's-source',
@@ -159,6 +203,43 @@ function createMockClient(opts: {
         return () => { const idx = registeredMenus.indexOf(entry); if (idx !== -1) registeredMenus.splice(idx, 1) }
       },
       notify: (text: string, success?: boolean) => { menuNotices.push({ text, success }) },
+    })
+  }
+  if (opts.withSidebarRight) {
+    baseCtx.setService('sidebarRight', {
+      mounted: {
+        getSnapshot: () => mountedSession,
+        subscribe: (listener: () => void) => {
+          mountedListeners.add(listener)
+          return () => { mountedListeners.delete(listener) }
+        },
+      },
+      openTab: (kind: string) => {
+        openedTabs.push(kind)
+        sidebarExpanded = true
+        sidebarActiveKind = kind
+      },
+      active: () => (sidebarActiveKind ? { kind: sidebarActiveKind } : undefined),
+      isExpanded: () => sidebarExpanded,
+      toggleExpanded: () => {
+        toggleExpandedCalls += 1
+        sidebarExpanded = !sidebarExpanded
+      },
+    })
+    baseCtx.setService('sidebarRightTabs', {
+      register: (def: Record<string, any>) => {
+        registeredTabs.push(def)
+        return () => { const idx = registeredTabs.indexOf(def); if (idx !== -1) registeredTabs.splice(idx, 1) }
+      },
+      candidates: (address: string) => (address.startsWith('dsh-resource://file/') ? [{ id: 'files' }] : []),
+    })
+  }
+  if (opts.withShortcuts) {
+    baseCtx.setService('shortcuts', {
+      register: (cmd: Record<string, any>) => {
+        registeredShortcuts.push(cmd)
+        return () => { const idx = registeredShortcuts.indexOf(cmd); if (idx !== -1) registeredShortcuts.splice(idx, 1) }
+      },
     })
   }
   baseCtx.setService('sessions', {
@@ -200,12 +281,18 @@ function createMockClient(opts: {
 
   return {
     ctx: baseCtx as unknown as Context,
-    registeredSlots, registeredMenus, menuNotices, createdSessions, addedRefs, draftInits, openedSessions, archivedSessions,
+    registeredSlots, registeredMenus, menuNotices, registeredTabs, openedTabs, openedResources, registeredShortcuts,
+    createdSessions, addedRefs, draftInits, openedSessions, archivedSessions,
     workspacesState, sessionsListState,
     t: (ns: string) => baseCtx.locale.bind(ns),
     setLocale: (next: string) => { baseCtx.locale.setLocale(next) },
     setSubagent: (next: unknown) => { subagentAddr = next },
     setRemoteHost: (next: unknown) => { remoteHost = next },
+    setMountedSession: (next: string | undefined) => {
+      mountedSession = next
+      for (const listener of mountedListeners) listener()
+    },
+    getToggleExpandedCalls: () => toggleExpandedCalls,
     getFocused: () => focused,
     dispose: () => { baseCtx.disposeSync() },
   }
@@ -696,10 +783,13 @@ test('client records requests prefer globalThis.__DSH_TRANSPORT__.fetch over glo
       primitives: {
         Tooltip: ({ children }: { children: React.ReactElement }) => children,
         Button: 'button',
+        Checkbox: 'label',
         Input: 'input',
         Modal: () => null,
+        SegmentedControl: 'div',
         StateDot: 'span',
         Switch: 'button',
+        Tag: 'span',
         IconContextInjectionOutlineMedium: () => null,
         IconFolderOpenOutlineMedium: () => null,
         IconListPenOutlineMedium: () => null,
@@ -719,6 +809,353 @@ test('client records requests prefer globalThis.__DSH_TRANSPORT__.fetch over glo
     globalThis.fetch = prevFetch
     if (prevTransport === undefined) delete transportHost.__DSH_TRANSPORT__
     else transportHost.__DSH_TRANSPORT__ = prevTransport
+    document.head.innerHTML = ''
+  }
+})
+
+test('right-sidebar context records view manages active/archived/deadbeef records, inline scratch confirm, restore-and-continue, and file previews', async () => {
+  const container = document.getElementById('root')!
+  let root: Root | undefined
+  let records = [
+    {
+      name: '2026-12-20-clean',
+      title: 'Clean Record',
+      status: '进行中',
+      state: 'active',
+      taskDir: 'notes/2026-12-20-clean',
+      readmePath: 'notes/2026-12-20-clean/README.md',
+      files: ['README.md'],
+      hasPlaceholder: false,
+      scratchEntries: 0,
+    },
+    {
+      name: '2026-12-22-heavy-stub',
+      title: 'Heavy Stub',
+      status: '占位',
+      state: 'active',
+      taskDir: 'notes/2026-12-22-heavy-stub',
+      readmePath: 'notes/2026-12-22-heavy-stub/README.md',
+      files: ['README.md', 'extra.md'],
+      hasPlaceholder: true,
+      placeholderEstablished: true as const,
+      scratchEntries: 2,
+    },
+    {
+      name: '2026-12-23-light-stub',
+      title: 'Light Stub',
+      status: '占位',
+      state: 'active',
+      taskDir: 'notes/2026-12-23-light-stub',
+      readmePath: 'notes/2026-12-23-light-stub/README.md',
+      files: ['README.md'],
+      hasPlaceholder: true,
+      scratchEntries: 0,
+    },
+    {
+      name: '2026-12-10-old-formal',
+      title: 'Old Formal Archive',
+      status: '已完成',
+      state: 'archived',
+      archiveBucket: 'formal' as const,
+      taskDir: 'archive/notes/2026/2026-12-10-old-formal',
+      readmePath: 'archive/notes/2026/2026-12-10-old-formal/README.md',
+      files: ['README.md'],
+      hasPlaceholder: false,
+      scratchEntries: 0,
+    },
+    {
+      name: '2026-12-11-old-dead',
+      title: 'Discarded Idea',
+      status: '占位',
+      state: 'archived',
+      archiveBucket: 'deadbeef' as const,
+      taskDir: 'archive/notes/deadbeef/2026-12-11-old-dead',
+      readmePath: 'archive/notes/deadbeef/2026-12-11-old-dead/README.md',
+      files: ['README.md'],
+      hasPlaceholder: true,
+      scratchEntries: 0,
+    },
+  ]
+  const routeCalls: Record<string, unknown>[] = []
+  const openedResources: { address: string; options?: unknown }[] = []
+  const fetchImpl: typeof fetch = async (input, init) => {
+    assert.equal(String(input), RECORDS_API_PATH)
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    routeCalls.push(body)
+    if (body.action === 'list') {
+      return Response.json({
+        ok: true,
+        action: 'list',
+        rootDir: '/repo',
+        contextDir: 'notes',
+        archiveDir: 'archive/notes',
+        scope: body.scope ?? 'all',
+        effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true },
+        records,
+      })
+    }
+    if (body.action === 'archive') {
+      const target = records.find(r => r.name === body.task || r.taskDir === body.task)!
+      const bucket = (target.hasPlaceholder && !body.establish) ? 'deadbeef' : 'formal'
+      const dest = bucket === 'deadbeef' ? `archive/notes/deadbeef/${target.name}` : `archive/notes/2026/${target.name}`
+      records = records.map(r => r.name === target.name ? { ...r, state: 'archived', archiveBucket: bucket, taskDir: dest, readmePath: `${dest}/README.md`, hasPlaceholder: bucket === 'deadbeef', scratchEntries: 0 } : r)
+      return Response.json({
+        ok: true,
+        action: 'archive',
+        name: target.name,
+        source: target.taskDir,
+        destination: dest,
+        bucket,
+        externalReferences: target.name === '2026-12-20-clean' ? [{ file: 'docs/INDEX.md', line: 3 }] : [],
+      })
+    }
+    if (body.action === 'restore') {
+      const target = records.find(r => r.taskDir === body.task || r.name === body.task)!
+      const dest = `notes/${target.name}`
+      records = records.map(r => r.name === target.name ? { ...r, state: 'active', archiveBucket: undefined, taskDir: dest, readmePath: `${dest}/README.md` } : r)
+      return Response.json({
+        ok: true,
+        action: 'restore',
+        name: target.name,
+        source: target.taskDir,
+        destination: dest,
+        bucket: target.archiveBucket ?? 'formal',
+        externalReferences: [],
+      })
+    }
+    if (body.action === 'handoff') {
+      const target = records.find(r => r.name === body.task || r.taskDir === body.task)!
+      const abs = `/repo/${target.taskDir}/`
+      return Response.json({
+        ok: true,
+        action: 'handoff',
+        contextDir: 'notes',
+        openingText: DEFAULT_OPENINGS.zh,
+        targets: [{ kind: 'directory', path: abs, subpath: `${target.name}/`, label: `${target.name}/`, mention: `@${abs}` }],
+      })
+    }
+    if (body.action === 'workspace-config-get') {
+      return Response.json({ ok: true, action: 'workspace-config-get', workspaceConfig: { contextDir: 'notes' }, effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true, requireTemplate: false, opening: { mode: 'builtin' } } })
+    }
+    return Response.json({ ok: false, reason: 'invalid' }, { status: 400 })
+  }
+
+  try {
+    const client = createMockClient({
+      locale: 'zh',
+      form: createFakeForm().form,
+      withContextMenus: true,
+      withSidebarRight: true,
+      withShortcuts: true,
+    })
+    loadClientModule(fetchImpl).apply(client.ctx)
+
+    // Verify tab registration, guide card, and unbound shortcut toggle behavior.
+    assert.equal(client.registeredTabs.length, 1)
+    assert.equal(client.registeredTabs[0]!.kind, 'context-records')
+    assert.equal(client.registeredTabs[0]!.title(), '上下文记录')
+    assert.equal(client.registeredTabs[0]!.guide[0]!.order, 25)
+    assert.equal(client.registeredShortcuts.length, 1)
+    assert.deepEqual(client.registeredShortcuts[0]!.defaults, {})
+    const resolvedOpen = client.registeredShortcuts[0]!.resolve()
+    assert.equal(resolvedOpen.status, 'handled')
+    resolvedOpen.run()
+    assert.deepEqual(client.openedTabs, ['context-records'])
+    const resolvedClose = client.registeredShortcuts[0]!.resolve()
+    resolvedClose.run()
+    assert.equal(client.getToggleExpandedCalls(), 1)
+
+    // Workspace context menu includes "管理记录" and jumps directly when mounted session matches.
+    const menu = client.registeredMenus[0]!
+    const [parent] = await menu.resolve({ workspaceId: 'ws-1', path: '/repo', displayTitle: 'repo' }, new AbortController().signal)
+    const manageItem = parent.children.find((c: { id: string }) => c.id === 'manage-records')!
+    assert.equal(manageItem.label, '管理记录')
+    await manageItem.run()
+    assert.equal(client.openedTabs.length, 2)
+
+    // Switching workspace menu jump onto another session switches session first and opens tab once mounted.
+    client.setMountedSession('s-other')
+    client.workspacesState.items.push({ workspaceId: 'ws-2', path: '/other', sessionIds: ['s-ws2'] })
+    client.sessionsListState.byId['s-ws2'] = { id: 's-ws2', cwd: '/other', projectionValues: {}, updatedAt: 200 }
+    const [parent2] = await menu.resolve({ workspaceId: 'ws-2', path: '/other', displayTitle: 'other' }, new AbortController().signal)
+    await parent2.children.find((c: { id: string }) => c.id === 'manage-records')!.run()
+    assert.deepEqual(client.openedSessions, ['s-ws2'])
+    assert.equal(client.openedTabs.length, 2)
+    client.setMountedSession('s-ws2')
+    assert.equal(client.openedTabs.length, 3)
+
+    // Render sidebar body and verify subagent guard skips RPCs.
+    const bodyEntry = client.registeredSlots.get('sidebar.right.pane.tab')!
+    const bodyInjected = (bodyEntry.options.inject as () => Record<string, unknown>)()
+    let boundCommands: { refresh?: () => void } = {}
+    const tabInfo = {
+      tab: {
+        visible: true,
+        actions: {
+          bindCommands: (cmds: { refresh?: () => void }) => { boundCommands = cmds; return () => {} },
+          openResource: (address: string, options?: unknown) => { openedResources.push({ address, options }) },
+        },
+      },
+    }
+    const chat = {
+      nodes: {
+        values: () => [
+          {
+            kind: 'assistant-step',
+            data: { blocks: [{ kind: 'text', text: 'Working on [clean](notes/2026-12-20-clean/README.md).' }] },
+          },
+        ],
+      },
+    }
+    root = createRoot(container)
+    const callsBeforeSub = routeCalls.length
+    await act(async () => {
+      root!.render(React.createElement(bodyEntry.Component, {
+        ...bodyInjected,
+        sessionId: 's-source',
+        useChat: (sel: (s: unknown) => unknown) => sel(chat),
+        useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
+        useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
+        useSession: (sel: (s: unknown) => unknown) => sel({ subagent: { mode: 'continuable' } }),
+        useProjection: () => null,
+        useAccess: () => true,
+        useTabInfo: () => tabInfo,
+        t: client.t('dsh-file-based-context-continuation'),
+      }))
+    })
+    assert.equal(routeCalls.length, callsBeforeSub)
+    assert.ok(container.textContent?.includes('不支持管理上下文记录'))
+
+    // Mount as local root session: loads scope='all' + includeDeadbeef=true, pins cited record.
+    await act(async () => {
+      root!.render(React.createElement(bodyEntry.Component, {
+        ...bodyInjected,
+        sessionId: 's-source',
+        useChat: (sel: (s: unknown) => unknown) => sel(chat),
+        useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
+        useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
+        useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
+        useProjection: () => null,
+        useAccess: () => true,
+        useTabInfo: () => tabInfo,
+        t: client.t('dsh-file-based-context-continuation'),
+      }))
+    })
+    await new Promise(r => setTimeout(r, 20))
+    const listCall = routeCalls.find(c => c.action === 'list')!
+    assert.deepEqual(plain(listCall), { action: 'list', sessionId: 's-source', scope: 'all', includeDeadbeef: true })
+    assert.ok(typeof boundCommands.refresh === 'function')
+
+    const activeCards = [...container.querySelectorAll('[data-dsh-fbcc-record]')].map(el => el.getAttribute('data-dsh-fbcc-record'))
+    assert.deepEqual(activeCards, ['2026-12-20-clean', '2026-12-23-light-stub', '2026-12-22-heavy-stub'])
+    assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]')?.getAttribute('data-current') === 'true')
+
+    // Click title opens native file viewer.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-20-clean"] [data-dsh-fbcc-record-open]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+    })
+    assert.equal(openedResources[0]?.address, 'dsh-resource://file/session/s-source//repo/notes/2026-12-20-clean/README.md')
+
+    // Clean archive emits clickable external reference warning.
+    const cleanArchiveBtn = [...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-20-clean"] button')].find(b => b.textContent === '归档')!
+    await act(async () => { cleanArchiveBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    await new Promise(r => setTimeout(r, 20))
+    const refLink = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-ref-link]')!
+    assert.ok(refLink && refLink.textContent === 'docs/INDEX.md:3')
+    await act(async () => { refLink.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.equal(openedResources[1]?.address, 'dsh-resource://file/session/s-source//repo/docs/INDEX.md')
+
+    // Heavy placeholder with scratch=2 requires inline confirmation before sending establish+dropScratch.
+    const heavyPromoteBtn = [...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-22-heavy-stub"] button')].find(b => b.textContent === '正式归档')!
+    const callsBeforeHeavy = routeCalls.length
+    await act(async () => { heavyPromoteBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.ok(container.querySelector('[data-dsh-fbcc-scratch-confirm]'))
+    assert.equal(routeCalls.length, callsBeforeHeavy)
+    const confirmBtn = [...container.querySelectorAll('[data-dsh-fbcc-scratch-confirm] button')].find(b => b.textContent === '确认归档')!
+    await act(async () => { confirmBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    await new Promise(r => setTimeout(r, 20))
+    assert.deepEqual(plain(routeCalls.find(c => c.action === 'archive' && c.task === '2026-12-22-heavy-stub')), {
+      action: 'archive', sessionId: 's-source', task: '2026-12-22-heavy-stub', dropScratch: true, establish: true,
+    })
+
+    // Switch to Archived tab: deadbeef hidden by default, checkbox reveals it, Restore & Continue is primary.
+    const archivedTab = [...container.querySelectorAll('[role="tab"]')].find(el => el.textContent?.startsWith('已归档'))!
+    await act(async () => { archivedTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.ok(!container.querySelector('[data-dsh-fbcc-record="2026-12-11-old-dead"]'))
+    assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-10-old-formal"]'))
+    const deadToggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    await act(async () => { deadToggle.click() })
+    assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-11-old-dead"]'))
+    assert.ok(![...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-11-old-dead"] button')].some(b => b.textContent === '只读接续'))
+    assert.ok([...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-10-old-formal"] button')].some(b => b.textContent === '只读接续'))
+
+    // Primary "恢复并接续" restores and opens a new session with active folder mention.
+    const restoreContinueBtn = [...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-10-old-formal"] button')].find(b => b.textContent === '恢复并接续')!
+    await act(async () => { restoreContinueBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    await new Promise(r => setTimeout(r, 20))
+    assert.ok(routeCalls.some(c => c.action === 'restore' && c.task === 'archive/notes/2026/2026-12-10-old-formal'))
+    assert.deepEqual(plain(client.addedRefs.at(-1)), {
+      source: 'reference',
+      ref: '@/repo/notes/2026-12-10-old-formal/',
+      label: '2026-12-10-old-formal/',
+      appearance: 'folder',
+      clipboardText: '@/repo/notes/2026-12-10-old-formal/',
+    })
+
+    client.dispose()
+  } finally {
+    if (root) await act(async () => { root!.unmount() })
+    container.innerHTML = ''
+    document.head.innerHTML = ''
+  }
+})
+
+test('standalone cwd session fetches session-config-get so reply button honors workspace contextDir', async () => {
+  const container = document.getElementById('root')!
+  let root: Root | undefined
+  const routeCalls: Record<string, unknown>[] = []
+  const fetchImpl: typeof fetch = async (input, init) => {
+    assert.equal(String(input), RECORDS_API_PATH)
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    routeCalls.push(body)
+    if (body.action === 'session-config-get') {
+      return Response.json({
+        ok: true,
+        action: 'session-config-get',
+        rootDir: '/standalone',
+        effective: { contextDir: 'custom-notes', archiveRootDir: 'archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
+      })
+    }
+    return Response.json({ ok: true })
+  }
+  try {
+    const client = createMockClient({ locale: 'en', form: createFakeForm().form })
+    client.workspacesState.items = []
+    client.sessionsListState.byId['s-source'] = { id: 's-source', cwd: '/standalone', projectionValues: {} }
+    loadClientModule(fetchImpl).apply(client.ctx)
+    const entry = client.registeredSlots.get('conversation.chat.assistant-actions')!
+    const injected = (entry.options.inject as () => Record<string, unknown>)()
+    const chat = { nodes: new Map([['n1', { key: 'n1', kind: 'assistant-step', data: { finalNode: { messageId: 'm-1' }, blocks: [{ kind: 'text', text: '[README](custom-notes/2026-12-28-solo/README.md)' }] } }]]) }
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(React.createElement(entry.Component, {
+        ...injected, sessionId: 's-source', messageId: 'm-1',
+        useChat: (sel: (s: unknown) => unknown) => sel(chat),
+        useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
+        useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
+        useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
+        useProjection: () => null,
+        useAccess: () => true, useWorkspaceAccess: () => true,
+        t: client.t('dsh-file-based-context-continuation'),
+      }))
+    })
+    await new Promise(r => setTimeout(r, 20))
+    assert.deepEqual(plain(routeCalls), [{ action: 'session-config-get', sessionId: 's-source' }])
+    assert.ok(container.querySelector('[data-dsh-fbcc-trigger]'))
+    client.dispose()
+  } finally {
+    if (root) await act(async () => { root!.unmount() })
+    container.innerHTML = ''
     document.head.innerHTML = ''
   }
 })

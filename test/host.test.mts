@@ -186,7 +186,10 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     placeholderFlag.set(true)
     const stub = await tool.execute({ action: 'create', slug: 'stub', date: '2026-12-24' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(stub.placeholderPath, 'docs/context/2026-12-24-stub/.deadbeef')
-    assert.ok((tool.output?.render?.({}, stub) ?? []).some(b => b.type === 'text' && b.text.includes('Next:') && b.text.includes('establish')))
+    assert.ok(!('nextStep' in stub))
+    const stubText = (tool.output?.render?.({}, stub) ?? []).map(b => (b.type === 'text' ? b.text : '')).join('\n')
+    assert.equal(stubText, 'Created docs/context/2026-12-24-stub/README.md [placeholder]')
+    assert.ok(!stubText.includes('Next:'))
 
     const audit = await tool.execute({ action: 'audit' }, makeExec(host.agent)) as ContextRecordsExecutionResult
     assert.deepEqual(tool.output?.render?.({}, audit), [{ type: 'text', text: formatContextResult(audit).text }])
@@ -204,6 +207,12 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     const roArcDenied = await roHost.toolRegistries[0]!.get(TOOL_NAME, roHost.agent)!.execute({ action: 'archive', task: 'override' }, makeExec(roHost.agent)) as Record<string, unknown>
     assert.ok(roArcDenied.reason === 'sandbox-denied' && roHost.approvalCalls.length === 1)
     assert.ok(roHost.approvalReasons[0]?.includes('custom-arc/docs/context'))
+    const roRestoreDenied = await roHost.toolRegistries[0]!.get(TOOL_NAME, roHost.agent)!.execute({ action: 'restore', task: 'override' }, makeExec(roHost.agent)) as Record<string, unknown>
+    assert.ok(roRestoreDenied.reason === 'sandbox-denied' && roHost.approvalCalls.length === 2)
+    assert.ok(roHost.approvalReasons[1]?.includes('custom-arc/docs/context'))
+    assert.equal(tool.isConcurrencySafe?.({ action: 'restore', task: 'override', dryRun: true }), true)
+    assert.equal(tool.isConcurrencySafe?.({ action: 'restore', task: 'override' }), false)
+    assert.equal(tool.presentCall?.({ action: 'restore', task: 'override' })?.kind, 'move')
 
     const subRes = await tool.execute({ action: 'list' }, makeExec({ session: { header: { id: 'sub', cwd: root, origin: 'subagent' } } })) as Record<string, unknown>
     assert.equal(subRes.reason, 'subagent-excluded')
@@ -266,8 +275,56 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     const routeAfterArchive = await post(route, { action: 'list', sessionId: 'session-1' })
     assert.equal(routeAfterArchive.status, 200)
     assert.deepEqual(routeAfterArchive.json.records, [])
-    assert.equal((await post(route, { action: 'list', sessionId: 'session-1', scope: 'all' })).status, 400)
+    assert.equal(routeAfterArchive.json.rootDir, root)
+    assert.equal((routeAfterArchive.json.effective as { contextDir: string }).contextDir, 'records')
+    const routeAll = await post(route, { action: 'list', sessionId: 'session-1', scope: 'all', includeDeadbeef: true })
+    assert.equal(routeAll.status, 200)
+    assert.equal((routeAll.json.records as { name: string; archiveBucket: string }[])[0]?.archiveBucket, 'formal')
+    assert.equal((await post(route, { action: 'list', sessionId: 'session-1', scope: 'invalid' })).status, 400)
     assert.equal((await post(route, { action: 'list', sessionId: 'session-1', limit: 1 })).status, 400)
+
+    // session-config-get returns effective config for standalone cwd sessions.
+    const sessionCfg = await post(route, { action: 'session-config-get', sessionId: 'session-1' })
+    assert.equal(sessionCfg.status, 200)
+    assert.equal(sessionCfg.json.rootDir, root)
+    assert.equal((sessionCfg.json.effective as { contextDir: string }).contextDir, 'records')
+    assert.equal((await post(route, { action: 'session-config-get', sessionId: 'session-1', extra: 1 })).status, 400)
+
+    // Route archive (including establish/dropScratch/forcePlaceholder) & restore (formal + deadbeef).
+    const restoredRoute = await post(route, { action: 'restore', sessionId: 'session-1', task: 'archive/records/2026/2026-12-24-demo' })
+    assert.equal(restoredRoute.status, 200)
+    assert.equal(restoredRoute.json.destination, 'records/2026-12-24-demo')
+    const reArchivedRoute = await post(route, { action: 'archive', sessionId: 'session-1', task: '2026-12-24-demo' })
+    assert.equal(reArchivedRoute.status, 200)
+    assert.equal((await post(route, { action: 'archive', sessionId: 'session-1', task: 'demo', establish: true, forcePlaceholder: true })).status, 400)
+
+    const stubCreate = await tool.execute({ action: 'create', slug: 'stub-ui', date: '2026-12-24', placeholder: true }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(stubCreate.ok, true)
+    writeFileSync(join(root, 'records', '2026-12-24-stub-ui', 'extra.md'), '# Extra\n', 'utf8')
+    const activeWithFlag = await post(route, { action: 'list', sessionId: 'session-1', scope: 'all', includeDeadbeef: true })
+    assert.equal((activeWithFlag.json.records as { name: string; placeholderEstablished?: boolean }[]).find(r => r.name === '2026-12-24-stub-ui')?.placeholderEstablished, true)
+    const discardRoute = await post(route, { action: 'archive', sessionId: 'session-1', task: '2026-12-24-stub-ui', forcePlaceholder: true })
+    assert.equal(discardRoute.status, 200)
+    assert.equal(discardRoute.json.bucket, 'deadbeef')
+    const deadListRoute = await post(route, { action: 'list', sessionId: 'session-1', scope: 'archived', includeDeadbeef: true })
+    assert.ok((deadListRoute.json.records as { name: string; archiveBucket: string }[]).some(r => r.name === '2026-12-24-stub-ui' && r.archiveBucket === 'deadbeef'))
+    const restoreDeadRoute = await post(route, { action: 'restore', sessionId: 'session-1', task: 'archive/records/deadbeef/2026-12-24-stub-ui' })
+    assert.equal(restoreDeadRoute.status, 200)
+    assert.equal(restoreDeadRoute.json.bucket, 'deadbeef')
+    const promotedRoute = await post(route, { action: 'archive', sessionId: 'session-1', task: '2026-12-24-stub-ui', establish: true })
+    assert.equal(promotedRoute.status, 200)
+    assert.equal(promotedRoute.json.bucket, 'formal')
+    const restorePromotedRoute = await post(route, { action: 'restore', sessionId: 'session-1', task: '2026-12-24-stub-ui' })
+    assert.equal(restorePromotedRoute.status, 200)
+    // Cleanup stub-ui so subsequent demo assertions stay focused.
+    rmSync(join(root, 'records', '2026-12-24-stub-ui'), { recursive: true, force: true })
+
+    // Restore tool execution via agent.
+    const toolRestored = await tool.execute({ action: 'restore', task: 'demo' }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(toolRestored.ok, true)
+    assert.equal(toolRestored.destination, 'records/2026-12-24-demo')
+    const toolReArc = await tool.execute({ action: 'archive', task: 'demo' }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(toolReArc.ok, true)
 
     const taskHandoff = await post(route, { action: 'handoff', sessionId: 'session-1', task: 'demo', locale: 'en' })
     assert.equal('archived' in taskHandoff.json, false)

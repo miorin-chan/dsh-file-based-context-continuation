@@ -31,8 +31,15 @@ in Schemastery volatile `Config` (no string-equality guessing against built-in d
   in first-seen order (the `/context-continue` picker lists active records;
   direct `/context-continue <record-or-slug>` also resolves any formal archived record
   while excluding `deadbeef/` discards), append the opening prompt, and focus the composer without sending.
-- **Optional archive gesture**: Hold `⌥` / `Alt` while clicking the reply button to archive the source session
-  after switching.
+- **Right-sidebar Context records view**: Open **Context records** from the right-sidebar guide,
+  the optional unbound shortcut, or **Manage records** in a workspace's right-click **Context continuation** submenu.
+  Browse active and archived records (optionally showing `deadbeef/` discards),
+  pin records cited in the current session, open `README.md` or stale reference links in the native file viewer,
+  archive records (with one-step promote/discard for substantive `.deadbeef` placeholders
+  and inline `scratch/` confirmation), and restore archived records with **Restore & continue** (primary),
+  **Restore**, or **Read-only continue**.
+- **Optional archive gesture**: Hold `⌥` / `Alt` while clicking the reply button or sidebar continue actions
+  to archive the source session after switching.
 
 ## Configuration
 
@@ -45,9 +52,10 @@ Open the plugin detail page in DSH to edit the three global live settings (chang
 | New chat opening | Active UI language default | Prefilled after `@file` / `@folder/` chips and supports `{{dir}}`. Leave blank to prefill path references only; reset to track the interface language again. |
 
 - **Workspace-level `.dsh/context-continuation.json` menu**: Right-click a sidebar workspace
-  and open **Context continuation** to open **Set paths…** (relative `contextDir` and `archiveRootDir`
-  with non-overlap validation; blank resets to `tasks` / `archive`), toggle **Start new records as placeholders**,
-  **Require record template**, or reset to **Use global default** (removing the file when empty).
+  and open **Context continuation** to jump to **Manage records**, open **Set paths…** (relative `contextDir`
+  and `archiveRootDir` with non-overlap validation; blank resets to `tasks` / `archive`),
+  toggle **Start new records as placeholders**, **Require record template**,
+  or reset to **Use global default** (removing the file when empty).
   Details and precedence rules live in the shared package design doc.
 
 ## Limitations
