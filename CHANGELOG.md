@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.1.0 — 2026-12-29
+
+- Initial public release for the DSH 0.4.0 release line.
+- Inject a customizable system prompt and expose a root-local `context_records` lifecycle tool (`list`,
+  `create`, `establish`, `archive`, `restore`, `audit`) backed by `@miorin/file-based-context-continuation`,
+  defaulting to `tasks/` with optional `.deadbeef` placeholder mode.
+- Add the **Continue from context** reply action that matches trailing contiguous Markdown citation links,
+  verifies targets on the host (upgrading directory links to `folder` chips),
+  and opens a new session prefilled with deduplicated `@file` / `@folder/` references and an opening prompt;
+  hold `⌥` / `Alt` to archive the source session after switching.
+- Add **Context records** views in both the left sidebar (workspace-scoped management and `README.md` preview)
+  and the right session sidebar (session-scoped view pinning cited records with native file preview),
+  supporting search, active and archived filtering, optional `deadbeef/` display,
+  archiving with placeholder promotion or discard and inline `scratch/` confirmation,
+  and restore actions (**Restore & continue**, **Restore**, **Read-only continue**).
+- Configure global defaults (left-sidebar visibility, placeholder mode,
+  and typed `{ mode: 'builtin' | 'disabled' | 'custom', template? }` prompt and opening templates) in the detail page,
+and per-workspace `.dsh/context-continuation.json` overrides via the workspace context menu.

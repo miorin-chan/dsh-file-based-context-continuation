@@ -1,7 +1,6 @@
 {
   "name": "@miorin/dsh-file-based-context-continuation",
   "version": "0.1.0",
-  "private": true,
   "license": "MIT",
   "description": "Prompts the model to record task progress in a designated folder and cite those paths; continue in a prefilled new session from the reply action or manage records in the Context records right-sidebar view.",
   "type": "module",
@@ -34,6 +33,7 @@
     "THIRD-PARTY-NOTICES.md",
     "README.md",
     "README.zh.md",
+    "CHANGELOG.md",
     "AGENTS.md",
     "DESIGN.md",
     "docs/README.md",
@@ -42,7 +42,7 @@
     "docs/assets/screenshots"
   ],
   "engines": {
-    "dsh": ">=0.4.0-rc.1"
+    "dsh": ">=0.4.0-rc.1 <0.4.1-0"
   },
   "dsh": {
     "bundle": {
@@ -111,8 +111,8 @@
     "@deepseek-ai/schemastery": "3.21.0",
     "@miorin/dsh-atelier": "link:../../packages/dsh-atelier",
     "@miorin/dsh-http-bridge": "0.1.0",
-    "@miorin/dsh-plugin-knobs-ui": "link:../../packages/dsh-plugin-knobs-ui",
-    "@miorin/dsh-plugin-test-kit": "link:../../packages/dsh-plugin-test-kit",
+    "@miorin/dsh-plugin-knobs-ui": "0.1.5",
+    "@miorin/dsh-plugin-test-kit": "0.1.2",
     "@miorin/file-based-context-continuation": "link:../../packages/file-based-context-continuation",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",
@@ -122,5 +122,17 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "5.7.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miorin-chan/dsh-file-based-context-continuation.git"
+  },
+  "homepage": "https://github.com/miorin-chan/dsh-file-based-context-continuation#readme",
+  "bugs": {
+    "url": "https://github.com/miorin-chan/dsh-file-based-context-continuation/issues"
   }
 }
