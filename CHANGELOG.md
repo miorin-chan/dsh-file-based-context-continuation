@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — 2026-12-29
+
+- Add unified record summary modal and below-title row actions.
+- Expose windowed list and search in context_records.
+- Declare exact context_records output schema and honor omitted file counts.
+- Bind right-sidebar context records toggle to Mod+Shift+E by default.
+- Redesign context records management ui with master-detail reader and scoped loading.
+
 ## 0.1.0 — 2026-12-29
 
 - Initial public release for the DSH 0.4.0 release line.

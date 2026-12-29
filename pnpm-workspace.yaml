@@ -89,6 +89,6 @@ minimumReleaseAgeExclude:
   - '@miorin/dsh-http-bridge@0.1.0'
   - '@miorin/dsh-plugin-knobs-ui@0.1.5'
   - '@miorin/dsh-atelier@0.1.0'
-  - '@miorin/dsh-client-micro-ui@0.1.1'
+  - '@miorin/dsh-client-micro-ui@0.1.1 || 0.1.2'
   - '@miorin/dsh-session-list@0.2.5'
-  - '@miorin/file-based-context-continuation@0.1.0'
+  - '@miorin/file-based-context-continuation@0.1.0 || 0.1.1'
