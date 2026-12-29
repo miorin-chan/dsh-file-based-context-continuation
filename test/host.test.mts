@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
-import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { assertSupportedJsonSchema, validateJsonSchemaValue, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { TemplateConfig } from '@miorin/file-based-context-continuation/core'
 import { formatContextResult, type ContextRecordsExecutionResult } from '@miorin/file-based-context-continuation/node'
 import { apply, Config, inject, name } from '../index.js'
@@ -186,6 +186,10 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
 
     const registry = host.toolRegistries[0]!
     const tool = registry.get(TOOL_NAME, host.agent)!
+    assertSupportedJsonSchema(tool.output!.schema)
+    const assertOutputValid = (value: unknown, label: string) => {
+      assert.deepEqual(validateJsonSchemaValue(tool.output!.schema, value), [], label)
+    }
     assert.equal(registry.get(TOOL_NAME, { session: { header: { origin: 'subagent' } } }), undefined)
     assert.deepEqual(registry.getAll({ session: { header: { origin: 'subagent' } } }), [])
     assert.equal(tool.isConcurrencySafe?.({ action: 'list' }), true)
@@ -194,22 +198,48 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
 
     const active = await tool.execute({ action: 'create', slug: 'active', date: '2026-12-24' }, makeExec(host.agent)) as Record<string, unknown>
     assert.ok(active.ok === true && active.placeholderPath === undefined && host.approvalCalls.length === 0)
+    assertOutputValid(active, 'create active')
 
     placeholderFlag.set(true)
     const stub = await tool.execute({ action: 'create', slug: 'stub', date: '2026-12-24' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(stub.placeholderPath, 'docs/context/2026-12-24-stub/.deadbeef')
     assert.ok(!('nextStep' in stub))
+    assertOutputValid(stub, 'create stub')
     const stubText = (tool.output?.render?.({}, stub) ?? []).map(b => (b.type === 'text' ? b.text : '')).join('\n')
     assert.equal(stubText, 'Created docs/context/2026-12-24-stub/README.md [placeholder]')
     assert.ok(!stubText.includes('Next:'))
 
+    // Populate stub with > 31 files and a skipped non-empty dir so list & audit emit truncation fields.
+    for (let i = 0; i < 34; i += 1) {
+      writeFileSync(join(root, 'docs/context/2026-12-24-stub', `f-${String(i).padStart(2, '0')}.md`), `# ${i}\n`, 'utf8')
+    }
+    mkdirSync(join(root, 'docs/context/2026-12-24-stub/node_modules/pkg'), { recursive: true })
+    writeFileSync(join(root, 'docs/context/2026-12-24-stub/node_modules/pkg/index.js'), 'export {}\n', 'utf8')
+    const listedWithOmissions = await tool.execute({ action: 'list' }, makeExec(host.agent)) as Record<string, unknown>
+    assertOutputValid(listedWithOmissions, 'list with omittedFiles and omittedDirs')
+    const stubSummary = (listedWithOmissions.records as { name: string; omittedFiles?: number; omittedDirs?: string[] }[])
+      .find(r => r.name === '2026-12-24-stub')!
+    assert.equal(stubSummary.omittedFiles, 3)
+    assert.deepEqual(stubSummary.omittedDirs, ['node_modules/'])
+
     const audit = await tool.execute({ action: 'audit' }, makeExec(host.agent)) as ContextRecordsExecutionResult
+    assertOutputValid(audit, 'audit with extraFilesTruncated')
+    assert.ok(audit.action === 'audit' && audit.placeholders[0]?.assessment.extraFilesTruncated === true)
     assert.deepEqual(tool.output?.render?.({}, audit), [{ type: 'text', text: formatContextResult(audit).text }])
+
+    const established = await tool.execute({ action: 'establish', task: 'stub' }, makeExec(host.agent)) as Record<string, unknown>
+    assertOutputValid(established, 'establish')
 
     mkdirSync(join(root, 'docs/context/2026-12-24-active/scratch'), { recursive: true })
     writeFileSync(join(root, 'docs/context/2026-12-24-active/scratch/tmp.log'), 'x', 'utf8')
     const scratchBlocked = await tool.execute({ action: 'archive', task: 'active' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(scratchBlocked.reason, 'scratch-not-empty')
+    assertOutputValid(scratchBlocked, 'failure scratch-not-empty')
+
+    const archivedOk = await tool.execute({ action: 'archive', task: 'active', dropScratch: true }, makeExec(host.agent)) as Record<string, unknown>
+    assertOutputValid(archivedOk, 'archive')
+    const restoredOk = await tool.execute({ action: 'restore', task: 'active' }, makeExec(host.agent)) as Record<string, unknown>
+    assertOutputValid(restoredOk, 'restore')
 
     const override = await tool.execute({ action: 'create', slug: 'override', date: '2026-12-24', placeholder: false }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(override.placeholderPath, undefined)

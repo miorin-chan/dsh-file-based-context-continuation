@@ -12,8 +12,9 @@ import type { ApprovalOutcome, ApprovalService } from '@deepseek-ai/dsh-user-app
 import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
 import { isPlainObject } from '@miorin/file-based-context-continuation/core'
 import {
-  CONTEXT_RECORDS_ACTIONS,
   CONTEXT_RECORDS_PARAMETERS_SCHEMA,
+  CONTEXT_RECORDS_TOOL_DESCRIPTION,
+  LIST_RECORDS_SCOPES,
   createContextContinuationService,
   formatContextResult,
   isPathWithinRoots,
@@ -72,17 +73,249 @@ function renderResult(_args: unknown, value: unknown): ContentBlock[] {
   return [{ type: 'text', text: formatContextResult(value as ContextRecordsExecutionResult).text }]
 }
 
-const OUTPUT_SCHEMA: JsonSchemaNode = {
+const EXTERNAL_REF_SCHEMA: JsonSchemaNode = {
   type: 'object',
-  additionalProperties: true,
-  required: ['ok'],
+  additionalProperties: false,
+  required: ['file', 'line'],
   properties: {
-    ok: { type: 'boolean' },
-    action: { type: 'string', enum: [...CONTEXT_RECORDS_ACTIONS] },
-    contextDir: { type: 'string' },
-    reason: { type: 'string' },
-    message: { type: 'string' },
+    file: { type: 'string' },
+    line: { type: 'integer' },
   },
+}
+
+const ARCHIVE_BUCKET_SCHEMA: JsonSchemaNode = {
+  type: 'string',
+  enum: ['formal', 'deadbeef'],
+}
+
+const RECORD_SUMMARY_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name', 'title', 'state', 'taskDir', 'files', 'hasPlaceholder', 'scratchEntries'],
+  properties: {
+    name: { type: 'string' },
+    title: { type: 'string' },
+    status: { type: 'string' },
+    state: { type: 'string', enum: ['active', 'archived'] },
+    archiveBucket: ARCHIVE_BUCKET_SCHEMA,
+    taskDir: { type: 'string' },
+    readmePath: { type: 'string' },
+    files: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Bounded breadth-first excerpt of durable files (depth <= 2, max 32 files).',
+    },
+    omittedFiles: {
+      type: 'integer',
+      description: 'Number of additional durable files omitted beyond files.',
+    },
+    omittedDirs: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Non-empty subdirectories skipped by depth, VCS, or build/cache bounds.',
+    },
+    omittedDirsTruncated: {
+      type: 'boolean',
+      const: true,
+      description: 'True when more non-empty subdirectories were skipped beyond omittedDirs.',
+    },
+    hasPlaceholder: { type: 'boolean' },
+    placeholderEstablished: { type: 'boolean', const: true },
+    scratchEntries: { type: 'integer' },
+  },
+}
+
+const OUTPUT_SCHEMA: JsonSchemaNode = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ok', 'action', 'contextDir', 'archiveDir', 'scope', 'includeDeadbeef', 'counts', 'records'],
+      properties: {
+        ok: { type: 'boolean', const: true },
+        action: { type: 'string', const: 'list' },
+        contextDir: { type: 'string' },
+        archiveDir: { type: 'string' },
+        scope: { type: 'string', enum: [...LIST_RECORDS_SCOPES] },
+        includeDeadbeef: { type: 'boolean' },
+        counts: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['active', 'archivedFormal', 'archivedDeadbeef'],
+          properties: {
+            active: { type: 'integer' },
+            archivedFormal: { type: 'integer' },
+            archivedDeadbeef: { type: 'integer' },
+          },
+        },
+        records: { type: 'array', items: RECORD_SUMMARY_SCHEMA },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'readmePath', 'dryRun'],
+      properties: {
+        ok: { type: 'boolean', const: true },
+        action: { type: 'string', const: 'create' },
+        contextDir: { type: 'string' },
+        name: { type: 'string' },
+        taskDir: { type: 'string' },
+        readmePath: { type: 'string' },
+        placeholderPath: { type: 'string' },
+        dryRun: { type: 'boolean' },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'placeholderPath', 'hadPlaceholder', 'updatedStatus', 'dryRun'],
+      properties: {
+        ok: { type: 'boolean', const: true },
+        action: { type: 'string', const: 'establish' },
+        contextDir: { type: 'string' },
+        name: { type: 'string' },
+        taskDir: { type: 'string' },
+        readmePath: { type: 'string' },
+        placeholderPath: { type: 'string' },
+        hadPlaceholder: { type: 'boolean' },
+        updatedStatus: { type: 'boolean' },
+        dryRun: { type: 'boolean' },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: [
+        'ok',
+        'action',
+        'contextDir',
+        'name',
+        'source',
+        'destination',
+        'bucket',
+        'establishedPlaceholder',
+        'forcedPlaceholder',
+        'droppedScratchEntries',
+        'externalReferences',
+        'dryRun',
+      ],
+      properties: {
+        ok: { type: 'boolean', const: true },
+        action: { type: 'string', const: 'archive' },
+        contextDir: { type: 'string' },
+        name: { type: 'string' },
+        source: { type: 'string' },
+        destination: { type: 'string' },
+        bucket: ARCHIVE_BUCKET_SCHEMA,
+        establishedPlaceholder: { type: 'boolean' },
+        forcedPlaceholder: { type: 'boolean' },
+        droppedScratchEntries: { type: 'array', items: { type: 'string' } },
+        externalReferences: { type: 'array', items: EXTERNAL_REF_SCHEMA },
+        dryRun: { type: 'boolean' },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: [
+        'ok',
+        'action',
+        'contextDir',
+        'name',
+        'source',
+        'destination',
+        'bucket',
+        'establishedPlaceholder',
+        'externalReferences',
+        'dryRun',
+      ],
+      properties: {
+        ok: { type: 'boolean', const: true },
+        action: { type: 'string', const: 'restore' },
+        contextDir: { type: 'string' },
+        name: { type: 'string' },
+        source: { type: 'string' },
+        destination: { type: 'string' },
+        bucket: ARCHIVE_BUCKET_SCHEMA,
+        establishedPlaceholder: { type: 'boolean' },
+        externalReferences: { type: 'array', items: EXTERNAL_REF_SCHEMA },
+        dryRun: { type: 'boolean' },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ok', 'action', 'contextDir', 'duplicates', 'nonEmptyScratch', 'placeholders'],
+      properties: {
+        ok: { type: 'boolean', const: true },
+        action: { type: 'string', const: 'audit' },
+        contextDir: { type: 'string' },
+        duplicates: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['name', 'taskDir', 'archiveDir'],
+            properties: {
+              name: { type: 'string' },
+              taskDir: { type: 'string' },
+              archiveDir: { type: 'string' },
+            },
+          },
+        },
+        nonEmptyScratch: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['name', 'scratchDir', 'entries'],
+            properties: {
+              name: { type: 'string' },
+              scratchDir: { type: 'string' },
+              entries: { type: 'array', items: { type: 'string' } },
+            },
+          },
+        },
+        placeholders: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['name', 'taskDir', 'assessment'],
+            properties: {
+              name: { type: 'string' },
+              taskDir: { type: 'string' },
+              assessment: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['looksLikePlaceholder', 'substantiveLines', 'substantiveChars', 'completedCheckboxes', 'extraFiles', 'reasons'],
+                properties: {
+                  looksLikePlaceholder: { type: 'boolean' },
+                  substantiveLines: { type: 'integer' },
+                  substantiveChars: { type: 'integer' },
+                  completedCheckboxes: { type: 'integer' },
+                  extraFiles: { type: 'array', items: { type: 'string' } },
+                  extraFilesTruncated: { type: 'boolean', const: true },
+                  reasons: { type: 'array', items: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ok', 'reason', 'message'],
+      properties: {
+        ok: { type: 'boolean', const: false },
+        reason: { type: 'string' },
+        message: { type: 'string' },
+      },
+    },
+  ],
 }
 
 /** Build the root-agent `context_records` tool definition. */
@@ -148,7 +381,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
 
   return {
     name: TOOL_NAME,
-    description: 'Manage dated working-record directories in the configured context folder (list, create, establish, archive, restore, or audit).',
+    description: CONTEXT_RECORDS_TOOL_DESCRIPTION,
     parameters: CONTEXT_RECORDS_PARAMETERS_SCHEMA as unknown as Record<string, unknown>,
     output: {
       schema: OUTPUT_SCHEMA,

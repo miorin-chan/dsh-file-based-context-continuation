@@ -87,6 +87,8 @@ interface RecordRow {
   readonly taskDir: string
   readonly readmePath?: string
   readonly files: readonly string[]
+  readonly omittedFiles?: number
+  readonly omittedDirs?: readonly string[]
   readonly hasPlaceholder: boolean
   readonly placeholderEstablished?: true
   readonly scratchEntries: number
@@ -1184,7 +1186,7 @@ function RecordRowItem({
           ? 'placeholder'
           : 'active'
 
-  const extraDocs = record.files.filter(file => file !== 'README.md').length
+  const extraDocs = record.files.filter(file => file !== 'README.md').length + (record.omittedFiles ?? 0)
   const subParts = [
     stripDatePrefix(record.name),
     isCurrent ? t('sidebarCurrentSessionTag') : '',
