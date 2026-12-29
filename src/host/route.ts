@@ -48,9 +48,9 @@ export interface ContextRecordsRouteOptions {
 
 type Target = { workspaceId: WorkspaceId } | { sessionId: SessionId }
 type Operation =
-  | Extract<ParsedContextRecordsArgs, { action: 'list' | 'archive' | 'restore' }>
+  | Extract<ParsedContextRecordsArgs, { action: 'list' | 'establish' | 'archive' | 'restore' }>
   | { action: 'handoff'; args: ParsedHandoffArgs }
-  | { action: 'preview'; task: string }
+  | { action: 'preview'; task: string; file?: string }
   | { action: 'workspace-config-get' | 'session-config-get' }
   | { action: 'workspace-config-set'; patch: WorkspaceContextPatch | null }
 
@@ -80,13 +80,21 @@ function parseOperation(target: Target, args: Record<string, unknown>): Operatio
       return parsed.ok ? { action, patch: parsed.value } : invalid(parsed.message)
     }
     case 'preview':
-      if ('workspaceId' in target && keys.length === 1 && typeof rest.task === 'string') return { action, task: rest.task }
+      if (
+        'workspaceId' in target
+        && keys.every(key => key === 'task' || key === 'file')
+        && typeof rest.task === 'string'
+        && (rest.file === undefined || typeof rest.file === 'string')
+      ) {
+        return { action, task: rest.task, ...(rest.file === undefined ? {} : { file: rest.file }) }
+      }
       break
     case 'handoff': {
       if (keys.some(key => !['task', 'paths', 'locale'].includes(key))) break
-      const parsed = parseHandoffArgs(rest, { allowedSources: 'workspaceId' in target ? ['task'] : ['task', 'paths'] })
+      const parsed = parseHandoffArgs(rest, { allowedSources: ['task', 'paths'] })
       return parsed.ok ? { action, args: parsed.value } : invalid(parsed.message)
     }
+    case 'establish':
     case 'archive':
     case 'restore':
     case 'list': {
@@ -111,16 +119,32 @@ function resolveWorkspaceRoot(scope: Context, id: WorkspaceId): string | Respons
   }
 }
 
-async function resolveSessionRoot(scope: Context, id: SessionId, signal: AbortSignal): Promise<string | Response> {
+async function resolveSessionRoot(
+  scope: Context,
+  id: SessionId,
+  signal: AbortSignal,
+  requireEnsure: boolean,
+): Promise<string | Response> {
+  const wd = scope.get('workingDirectory')
+  const sessions = scope.get('sessions') as { get?: (id: SessionId) => Session | undefined } | undefined
+  if (!requireEnsure) {
+    const existing = sessions?.get?.(id)
+    if (existing !== undefined) {
+      if (isSubagentSession(existing)) return failure(403, 'subagent-excluded', 'Subagent sessions cannot access context records.')
+      if (wd?.host(existing) !== undefined) return failure(409, 'non-local-host', 'Context records only support local host sessions.')
+      const candidate = wd ? wd.get(existing) : existing.header.cwd
+      if (typeof candidate === 'string' && isAbsolute(candidate) && statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) {
+        return candidate
+      }
+    }
+  }
   const controller = scope.get('sessionController')
   const resolved = await controller?.resolveAgent(id)
   signal.throwIfAborted()
   const agent = resolved && 'agent' in resolved ? resolved.agent : undefined
-  const sessions = controller ? undefined : scope.get('sessions') as { get?: (id: SessionId) => Session | undefined } | undefined
-  const session = agent?.session ?? sessions?.get?.(id)
+  const session = agent?.session ?? (controller ? undefined : sessions?.get?.(id))
   if (!session) return failure(404, 'unavailable', `Session "${id}" is unavailable.`)
   if (isSubagentSession(session)) return failure(403, 'subagent-excluded', 'Subagent sessions cannot access context records.')
-  const wd = scope.get('workingDirectory')
   if (wd?.host(session) !== undefined) return failure(409, 'non-local-host', 'Context records only support local host sessions.')
   const root = agent && wd ? await wd.ensure(agent, signal) : wd ? wd.get(session) : session.header.cwd
   signal.throwIfAborted()
@@ -163,7 +187,7 @@ async function execute(
   const paths = resolveContextPaths({ rootDir, contextDir: effective.contextDir, archiveRootDir })
   assertLocal(paths.contextDirAbs, rootDir)
   assertLocal(paths.archiveBaseAbs, rootDir)
-  if (operation.action === 'preview') return json(await previewRecord(paths, operation.task, signal))
+  if (operation.action === 'preview') return json(await previewRecord(paths, operation.task, signal, operation.file))
   const service = createContextContinuationService({ rootDir, ...effective, ignoreWorkspaceConfig: true, surface: 'tool' })
   if (operation.action === 'handoff') return json(service.prepareHandoff(operation.args))
   const result = await service.executeRecords(operation, undefined, { signal })
@@ -196,7 +220,7 @@ export function registerContextRecordsRoute(scope: Context, options: ContextReco
       try {
         const root = 'workspaceId' in target
           ? resolveWorkspaceRoot(scope, target.workspaceId)
-          : await resolveSessionRoot(scope, target.sessionId, signal)
+          : await resolveSessionRoot(scope, target.sessionId, signal, operation.action === 'handoff')
         signal.throwIfAborted()
         return typeof root === 'string' ? await execute(root, operation, options, signal) : root
       } catch (error) {

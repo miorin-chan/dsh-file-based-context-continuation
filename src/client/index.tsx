@@ -49,10 +49,17 @@ import {
 } from '../lib/dsh.js'
 import { createRecordsReading } from './reading.js'
 import type { Listing } from './panel-chunk.js'
-import { createContinueFromContextAction, postContextRecordsRoute, sessionWorkingDirectory, shouldArchiveOnClick } from './continue.js'
+import {
+  createContinueFromContextAction,
+  createInsertIntoSessionAction,
+  postContextRecordsRoute,
+  sessionWorkingDirectory,
+  shouldArchiveOnClick,
+} from './continue.js'
 import { ContextContinueIcon, ContextIcon } from './icon.js'
 import { labels, namespace } from './locales.js'
 import { ContextContinuationSettings } from './settings.js'
+import { FbccToastOverlay, createFbccToastStore } from './toast.js'
 import { createWorkspaceConfigClient, registerWorkspaceContextMenu } from './workspace-menu.js'
 import { WorkspacePathsOverlay, createWorkspacePathsDialogStore } from './workspace-paths-modal.js'
 
@@ -303,6 +310,9 @@ export function apply(ctx: Context): void {
   const actionLifetime = new AbortController()
   ctx.effect(() => () => { actionLifetime.abort() }, `${ENTRY_ID}: action lifetime`)
   const continueFromContext = createContinueFromContextAction(ctx, actionLifetime.signal)
+  const insertIntoSession = createInsertIntoSessionAction(ctx, actionLifetime.signal)
+  const toastStore = createFbccToastStore()
+  ctx.effect(() => () => { toastStore.dismiss() }, `${ENTRY_ID}: toast`)
   const doFetch = createLazyTransportFetch()
   const workspaceConfigClient = createWorkspaceConfigClient({
     signal: actionLifetime.signal,
@@ -364,7 +374,7 @@ export function apply(ctx: Context): void {
   }
 
   const reading = createRecordsReading()
-  const cache = createSnapshotCache<Listing>({ freshMs: 10_000 })
+  const cache = createSnapshotCache<Listing>({ freshMs: 30_000 })
   ctx.effect(() => () => { cache.dispose(); reading.dispose() }, `${ENTRY_ID}: records`)
   const t = ctx.locale.bind(namespace)
   const title = () => t('sidebarTabTitle')
@@ -393,15 +403,11 @@ export function apply(ctx: Context): void {
       refresh: { id: 'context-continuation.workbench.refresh', label: () => t('workbenchRefresh'), defaults: {} },
     },
     load: __DSH_LOAD_PANEL__,
-    install({ recordsStyles }) {
-      const style = document.createElement('style')
-      style.dataset.plugin = `${namespace}.records`
-      style.textContent = recordsStyles
-      document.head.appendChild(style)
-      return () => style.remove()
-    },
     renderBody: ({ Records }, view) => <Records view={view} t={t} doFetch={doFetch} signal={actionLifetime.signal}
-      cache={cache} reading={reading} config={workspaceConfigClient} continueFromContext={continueFromContext}
+      cache={cache} reading={reading} config={workspaceConfigClient} toast={toastStore}
+      continueFromContext={continueFromContext} insertIntoSession={insertIntoSession}
+      getSessionContextDir={id => configStore.contextDir(undefined, id)}
+      subscribeConfig={configStore.subscribe}
       rememberSessionConfig={rememberSessionConfig}
       candidates={address => ctx.get('sidebarRightTabs')?.candidates(address) ?? []} />,
     acceptSession(id, row) {
@@ -410,7 +416,7 @@ export function apply(ctx: Context): void {
     handoff: reading.handoff,
     onFocus() {
       const now = Date.now()
-      if (now - lastRefreshAt < 2000) return
+      if (now - lastRefreshAt < 5000) return
       lastRefreshAt = now
       for (const { workspaceId } of ctx.workspaces.list.getSnapshot().items) {
         if (workspaceConfigClient.get(workspaceId) !== undefined) {
@@ -458,6 +464,13 @@ export function apply(ctx: Context): void {
 
   const pathsDialogStore = createWorkspacePathsDialogStore()
   ctx.effect(() => () => { pathsDialogStore.close() }, `${ENTRY_ID}: workspace paths dialog`)
+
+  ctx.effect(() => ctx.slots.inject(OVERLAY_SLOT, () => ctx.slots.register({
+    name: OVERLAY_SLOT,
+    id: `${ENTRY_ID}.toast`,
+    locale: namespace,
+    inject: () => ({ store: toastStore }),
+  }, FbccToastOverlay)), `${ENTRY_ID}: toast overlay`)
 
   ctx.inject(['contextMenus'], (scope) => {
     const list = ctx.workspaces.list as { subscribe?: (listener: () => void) => () => void }

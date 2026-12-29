@@ -107,6 +107,9 @@ importers:
       '@miorin/dsh-atelier':
         specifier: 0.1.0
         version: 0.1.0(837f85015dd0f2965b5bd2af94ba3ce4)
+      '@miorin/dsh-client-micro-ui':
+        specifier: link:../../packages/dsh-client-micro-ui
+        version: link:../../packages/dsh-client-micro-ui
       '@miorin/dsh-http-bridge':
         specifier: 0.1.0
         version: 0.1.0
@@ -117,8 +120,8 @@ importers:
         specifier: 0.1.2
         version: 0.1.2(jsdom@26.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@miorin/file-based-context-continuation':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: link:../../packages/file-based-context-continuation
+        version: link:../../packages/file-based-context-continuation
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
@@ -1039,10 +1042,6 @@ packages:
     engines: {node: '>=22.18.0'}
     peerDependencies:
       react: '>=19 <20'
-
-  '@miorin/file-based-context-continuation@0.1.0':
-    resolution: {integrity: sha512-oCyzotrnJt4HKxRxK+GCIS8i7q+0cyQdNqnOpbDWFB7x+9ijf1mF2Tx3jDIG6bkyoX8ntGPYEl2NrYnIqbIW8Q==}
-    engines: {node: '>=22.18.0'}
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -2295,8 +2294,6 @@ snapshots:
       - '@deepseek-ai/dsh-util-time'
       - '@deepseek-ai/dsh-working-directory'
       - '@deepseek-ai/dsh-workspace'
-
-  '@miorin/file-based-context-continuation@0.1.0': {}
 
   '@standard-schema/spec@1.1.0': {}
 

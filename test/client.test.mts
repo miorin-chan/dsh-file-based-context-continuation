@@ -36,9 +36,12 @@ after(() => { dom.restore() })
 
 const CLIENT_BUNDLE_URL = new URL('../client.js', import.meta.url)
 
+const copiedTexts: string[] = []
+
 function loadClientModule(fetchImpl: typeof fetch = fetch) {
   const prevFetch = globalThis.fetch
   globalThis.fetch = fetchImpl
+  copiedTexts.length = 0
   const icon = (name: string) => () => React.createElement('svg', { 'data-icon': name })
   const primitives = {
     Tooltip: ({ label, children }: { label: string; children: React.ReactElement }) =>
@@ -79,6 +82,63 @@ function loadClientModule(fetchImpl: typeof fetch = fetch) {
         opt.label,
       )),
     ),
+    Menu: ({ open, anchor, items, onSelect, onClose }: {
+      open: boolean
+      anchor: React.ReactNode
+      items?: readonly ({ id: string; label: React.ReactNode; disabled?: boolean } | { type: 'separator'; id: string })[]
+      onSelect?: (id: string) => void
+      onClose: () => void
+    }) => React.createElement(
+      'span',
+      { 'data-mock-menu': open ? 'open' : 'closed' },
+      anchor,
+      open
+        ? React.createElement(
+            'div',
+            { role: 'menu' },
+            ...(items ?? []).map(item => (
+              'type' in item
+                ? React.createElement('hr', { key: item.id })
+                : React.createElement(
+                    'button',
+                    {
+                      key: item.id,
+                      type: 'button',
+                      role: 'menuitem',
+                      disabled: item.disabled,
+                      onClick: () => { onSelect?.(item.id); onClose() },
+                    },
+                    item.label,
+                  )
+            )),
+          )
+        : null,
+    ),
+    Toast: ({ text, tone, actions, onDone }: {
+      text: string
+      tone?: 'success'
+      actions?: readonly { label: string; onClick: () => void }[]
+      onDone: () => void
+    }) => React.createElement(
+      'div',
+      { role: 'status', 'data-mock-toast': tone ?? 'info' },
+      React.createElement('span', null, text),
+      ...(actions ?? []).map((actItem, idx) => React.createElement(
+        'button',
+        { key: idx, type: 'button', 'data-mock-toast-action': '', onClick: actItem.onClick },
+        actItem.label,
+      )),
+      React.createElement('button', { type: 'button', 'data-mock-toast-done': '', onClick: onDone }, 'done'),
+    ),
+    MarkdownText: ({ text, omitHtml }: { text: string; omitHtml?: boolean }) => React.createElement(
+      'div',
+      { 'data-mock-markdown': 'true' },
+      omitHtml ? text.replace(/<[^>]*>/g, '') : text,
+    ),
+    writeClipboard: async (text: string) => {
+      copiedTexts.push(text)
+      return true
+    },
     Tag: ({ tone, className, children }: { tone?: string; className?: string; children?: React.ReactNode }) =>
       React.createElement('span', { className, 'data-tag-tone': tone }, children),
     Modal: ({ open, onClose, title, closeLabel, description, className, children, footer }: {
@@ -104,11 +164,19 @@ function loadClientModule(fetchImpl: typeof fetch = fetch) {
     StateDot: ({ state }: { state: string }) => React.createElement('span', { 'data-state-dot': state }),
     Switch: ({ checked, onChange, label, disabled, describedBy }: { checked: boolean; onChange: (n: boolean) => void; label: string; disabled?: boolean; describedBy?: string }) =>
       React.createElement('button', { type: 'button', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'aria-describedby': describedBy, disabled, onClick: () => onChange(!checked) }),
+    IconArchiveOutlineRegular: icon('archive'),
+    IconChevronLeftOutlineRegular: icon('chevron-left'),
+    IconCloseOutlineRegular: icon('close'),
     IconContextInjectionOutlineMedium: icon('context'),
+    IconCopyOutlineRegular: icon('copy'),
+    IconEllipsisOutlineRegular: icon('ellipsis'),
     IconFolderOpenOutlineMedium: icon('folder'),
     IconListPenOutlineMedium: icon('placeholder'),
     IconNewChatOutlineMedium: icon('new-chat'),
     IconRefreshOutlineRegular: icon('refresh'),
+    IconRightUpOutlineRegular: icon('right-up'),
+    IconUnarchiveOutlineRegular: icon('unarchive'),
+    IconWarningOutlineRegular: icon('warning'),
   }
   const loaded = loadClientBundle(CLIENT_BUNDLE_URL, {
     expectedId: '@miorin/dsh-file-based-context-continuation',
@@ -246,6 +314,10 @@ function createMockClient(opts: {
   const registeredSlots = {
     get(name: string) {
       const entry = baseCtx.slots.entriesOfSlot(name)[0]
+      return entry ? { options: entry.options as Record<string, unknown>, Component: entry.component as React.ComponentType<any> } : undefined
+    },
+    getById(name: string, id: string) {
+      const entry = baseCtx.slots.entriesOfSlot(name).find(item => (item.options as { id?: string }).id === id)
       return entry ? { options: entry.options as Record<string, unknown>, Component: entry.component as React.ComponentType<any> } : undefined
     },
   }
@@ -524,7 +596,7 @@ test('workspace context menu toggles .dsh/context-continuation.json flags, edits
     assert.deepEqual(plain(client.draftInits), [{ prompt: 'Workspace notes/', whenDraftExists: 'append' }])
 
     // Open paths dialog from submenu and mount shell.overlay entry.
-    const overlayEntry = client.registeredSlots.get('shell.overlay')!
+    const overlayEntry = client.registeredSlots.getById('shell.overlay', 'dsh-file-based-context-continuation.workspace-paths')!
     const overlayInjected = (overlayEntry.options.inject as () => Record<string, unknown>)()
     overlayRoot = createRoot(overlayEl)
     await act(async () => {
@@ -693,9 +765,12 @@ test('client records requests prefer globalThis.__DSH_TRANSPORT__.fetch over glo
   }
 })
 
-test('right-sidebar context records view manages active/archived/deadbeef records, inline scratch confirm, restore-and-continue, and file previews', async () => {
+test('context records view loads active first with tab counts, uses toast undo and row menus, inserts into current chat, and renders reader pane', async () => {
   const container = document.getElementById('root')!
+  const toastEl = document.createElement('div')
+  document.body.appendChild(toastEl)
   let root: Root | undefined
+  let toastRoot: Root | undefined
   let records = [
     {
       name: '2026-12-20-clean',
@@ -756,6 +831,11 @@ test('right-sidebar context records view manages active/archived/deadbeef record
       scratchEntries: 0,
     },
   ]
+  const computeCounts = () => ({
+    active: records.filter(r => r.state === 'active').length,
+    archivedFormal: records.filter(r => r.state === 'archived' && r.archiveBucket !== 'deadbeef').length,
+    archivedDeadbeef: records.filter(r => r.state === 'archived' && r.archiveBucket === 'deadbeef').length,
+  })
   const routeCalls: Record<string, unknown>[] = []
   const openedResources: { address: string; options?: unknown }[] = []
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -763,16 +843,30 @@ test('right-sidebar context records view manages active/archived/deadbeef record
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     routeCalls.push(body)
     if (body.action === 'list') {
+      const scope = body.scope ?? 'active'
+      const filtered = records.filter(r => (
+        scope === 'all'
+          ? (body.includeDeadbeef || r.archiveBucket !== 'deadbeef')
+          : scope === 'archived'
+            ? (r.state === 'archived' && (body.includeDeadbeef || r.archiveBucket !== 'deadbeef'))
+            : r.state === 'active'
+      ))
       return Response.json({
         ok: true,
         action: 'list',
         rootDir: '/repo',
         contextDir: 'notes',
         archiveDir: 'archive/notes',
-        scope: body.scope ?? 'all',
+        scope,
+        counts: computeCounts(),
         effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true },
-        records,
+        records: filtered,
       })
+    }
+    if (body.action === 'establish') {
+      const target = records.find(r => r.name === body.task || r.taskDir === body.task)!
+      records = records.map(r => r.name === target.name ? { ...r, hasPlaceholder: false, status: '进行中' } : r)
+      return Response.json({ ok: true, action: 'establish', name: target.name, taskDir: target.taskDir, hadPlaceholder: true })
     }
     if (body.action === 'archive') {
       const target = records.find(r => r.name === body.task || r.taskDir === body.task)!
@@ -830,6 +924,13 @@ test('right-sidebar context records view manages active/archived/deadbeef record
     })
     loadClientModule(fetchImpl).apply(client.ctx)
 
+    // Mount frame-wide Toast overlay.
+    const toastEntry = client.registeredSlots.getById('shell.overlay', 'dsh-file-based-context-continuation.toast')!
+    toastRoot = createRoot(toastEl)
+    await act(async () => {
+      toastRoot!.render(React.createElement(toastEntry.Component, (toastEntry.options.inject as () => Record<string, unknown>)()))
+    })
+
     // Plugin-specific identifiers must stay bound to the same tab, guide and shortcut.
     assert.equal(client.registeredTabs.length, 1)
     assert.equal(client.registeredTabs[0]!.kind, 'context-records')
@@ -878,7 +979,7 @@ test('right-sidebar context records view manages active/archived/deadbeef record
     assert.ok(!routeCalls.some(c => c.action === 'list'))
     assert.ok(container.textContent?.includes('不支持管理上下文记录'))
 
-    // Mount as local root session: loads scope='all' + includeDeadbeef=true, pins cited record.
+    // Mount as local root session: loads scope='active' first while showing exact tab counts.
     await act(async () => {
       root!.render(React.createElement(bodyEntry.Component, {
         sessionId: 's-source',
@@ -893,58 +994,111 @@ test('right-sidebar context records view manages active/archived/deadbeef record
         t: client.t('dsh-file-based-context-continuation'),
       }))
     })
-    await new Promise(r => setTimeout(r, 20))
+    await new Promise(r => setTimeout(r, 25))
     const listCall = routeCalls.find(c => c.action === 'list')!
-    assert.deepEqual(plain(listCall), { action: 'list', sessionId: 's-source', scope: 'all', includeDeadbeef: true })
+    assert.deepEqual(plain(listCall), { action: 'list', sessionId: 's-source', scope: 'active' })
     assert.ok(typeof boundCommands.refresh === 'function')
+    assert.ok([...container.querySelectorAll('[role="tab"]')].some(el => el.textContent === '进行中 (3)'))
+    assert.ok([...container.querySelectorAll('[role="tab"]')].some(el => el.textContent === '已归档 (1)'))
 
-    const activeCards = [...container.querySelectorAll('[data-dsh-fbcc-record]')].map(el => el.getAttribute('data-dsh-fbcc-record'))
-    assert.deepEqual(activeCards, ['2026-12-20-clean', '2026-12-23-light-stub', '2026-12-22-heavy-stub'])
+    const activeRows = [...container.querySelectorAll('[data-dsh-fbcc-record]')].map(el => el.getAttribute('data-dsh-fbcc-record'))
+    assert.deepEqual(activeRows, ['2026-12-20-clean', '2026-12-23-light-stub', '2026-12-22-heavy-stub'])
     assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]')?.getAttribute('data-current') === 'true')
 
-    // Click title opens native file viewer.
+    // Click row opens native file viewer.
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-20-clean"] [data-dsh-fbcc-record-open]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
     })
     assert.equal(openedResources[0]?.address, 'dsh-resource://file/session/s-source//repo/notes/2026-12-20-clean/README.md')
 
-    // Clean archive emits clickable external reference warning.
-    const cleanArchiveBtn = [...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-20-clean"] button')].find(b => b.textContent === '归档')!
-    await act(async () => { cleanArchiveBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    // More menu inserts @folder/ into current draft and copies @ reference.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-20-clean"] [data-dsh-fbcc-action="more"]')!.click()
+    })
+    const insertMenuItem = [...container.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === '插入当前会话')!
+    await act(async () => { insertMenuItem.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
     await new Promise(r => setTimeout(r, 20))
+    assert.deepEqual(plain(client.addedRefs.at(-1)), {
+      source: 'reference',
+      ref: '@/repo/notes/2026-12-20-clean/',
+      label: '2026-12-20-clean/',
+      appearance: 'folder',
+      clipboardText: '@/repo/notes/2026-12-20-clean/',
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-20-clean"] [data-dsh-fbcc-action="more"]')!.click()
+    })
+    const copyMenuItem = [...container.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === '复制 @ 引用')!
+    await act(async () => { copyMenuItem.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    await new Promise(r => setTimeout(r, 15))
+    assert.equal(copiedTexts.at(-1), '@/repo/notes/2026-12-20-clean/')
+
+    // Clean archive runs in 1 click, shows Toast with Undo, and shows clickable external-reference warning callout.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-20-clean"] [data-dsh-fbcc-action="archive"]')!.click()
+    })
+    await new Promise(r => setTimeout(r, 25))
+    assert.ok(toastEl.querySelector('[data-mock-toast]')?.textContent?.includes('已归档 2026-12-20-clean'))
+    assert.ok(toastEl.querySelector('[data-mock-toast-action]')?.textContent === '撤销')
     const refLink = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-ref-link]')!
     assert.ok(refLink && refLink.textContent === 'docs/INDEX.md:3')
     await act(async () => { refLink.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
     assert.equal(openedResources[1]?.address, 'dsh-resource://file/session/s-source//repo/docs/INDEX.md')
 
-    // Heavy placeholder with scratch=2 requires inline confirmation before sending establish+dropScratch.
-    const heavyPromoteBtn = [...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-22-heavy-stub"] button')].find(b => b.textContent === '正式归档')!
+    // Click Toast Undo to restore the just-archived record cleanly.
+    await act(async () => {
+      toastEl.querySelector<HTMLButtonElement>('[data-mock-toast-action]')!.click()
+    })
+    await new Promise(r => setTimeout(r, 25))
+    assert.ok(routeCalls.some(c => c.action === 'restore' && c.task === 'archive/notes/2026/2026-12-20-clean'))
+    assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]'))
+
+    // Heavy placeholder with scratch=2 opens anchored Archive menu instead of inline card expansion.
     const callsBeforeHeavy = routeCalls.length
-    await act(async () => { heavyPromoteBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
-    assert.ok(container.querySelector('[data-dsh-fbcc-scratch-confirm]'))
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-22-heavy-stub"] [data-dsh-fbcc-action="archive"]')!.click()
+    })
     assert.equal(routeCalls.length, callsBeforeHeavy)
-    const confirmBtn = [...container.querySelectorAll('[data-dsh-fbcc-scratch-confirm] button')].find(b => b.textContent === '确认归档')!
-    await act(async () => { confirmBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
-    await new Promise(r => setTimeout(r, 20))
+    const promoteDropItem = [...container.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === '清理 2 个临时项并正式归档')!
+    assert.ok(promoteDropItem)
+    await act(async () => { promoteDropItem.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    await new Promise(r => setTimeout(r, 25))
     assert.deepEqual(plain(routeCalls.find(c => c.action === 'archive' && c.task === 'notes/2026-12-22-heavy-stub')), {
       action: 'archive', sessionId: 's-source', task: 'notes/2026-12-22-heavy-stub', dropScratch: true, establish: true,
     })
 
-    // Switch to Archived tab: deadbeef hidden by default, checkbox reveals it, Restore & Continue is primary.
+    // Promote light placeholder via More menu.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-23-light-stub"] [data-dsh-fbcc-action="more"]')!.click()
+    })
+    const promoteOnly = [...container.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === '晋升为正式记录')!
+    await act(async () => { promoteOnly.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    await new Promise(r => setTimeout(r, 25))
+    assert.ok(routeCalls.some(c => c.action === 'establish' && c.task === 'notes/2026-12-23-light-stub'))
+
+    // Switch to Archived tab: fetches scope='archived' on demand, clears ext warning, deadbeef hidden by default.
     const archivedTab = [...container.querySelectorAll('[role="tab"]')].find(el => el.textContent?.startsWith('已归档'))!
     await act(async () => { archivedTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    await new Promise(r => setTimeout(r, 25))
+    assert.ok(routeCalls.some(c => c.action === 'list' && c.scope === 'archived' && c.includeDeadbeef === true))
+    assert.ok(!container.querySelector('[data-dsh-fbcc-ext-warning]'))
     assert.ok(!container.querySelector('[data-dsh-fbcc-record="2026-12-11-old-dead"]'))
     assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-10-old-formal"]'))
+    assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-10-old-formal"] [data-dsh-fbcc-action="continue"]'))
+
     const deadToggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
     await act(async () => { deadToggle.click() })
     assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-11-old-dead"]'))
-    assert.ok(![...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-11-old-dead"] button')].some(b => b.textContent === '只读接续'))
-    assert.ok([...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-10-old-formal"] button')].some(b => b.textContent === '只读接续'))
+    assert.ok(!container.querySelector('[data-dsh-fbcc-record="2026-12-11-old-dead"] [data-dsh-fbcc-action="continue"]'))
+    assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-11-old-dead"] [data-dsh-fbcc-action="restore"]'))
 
-    // Primary "恢复并接续" restores and opens a new session with active folder mention.
-    const restoreContinueBtn = [...container.querySelectorAll('[data-dsh-fbcc-record="2026-12-10-old-formal"] button')].find(b => b.textContent === '恢复并接续')!
-    await act(async () => { restoreContinueBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
-    await new Promise(r => setTimeout(r, 20))
+    // More menu "恢复并接续" restores and opens a new session with active folder mention.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-10-old-formal"] [data-dsh-fbcc-action="more"]')!.click()
+    })
+    const restoreContinueItem = [...container.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === '恢复并接续')!
+    await act(async () => { restoreContinueItem.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    await new Promise(r => setTimeout(r, 25))
     assert.ok(routeCalls.some(c => c.action === 'restore' && c.task === 'archive/notes/2026/2026-12-10-old-formal'))
     assert.deepEqual(plain(client.addedRefs.at(-1)), {
       source: 'reference',
@@ -966,25 +1120,31 @@ test('right-sidebar context records view manages active/archived/deadbeef record
       useWorkspaceAccess: () => true,
       useWorkspaces: (select: (state: unknown) => unknown) => select(client.workspacesState),
     })))
+    await new Promise(r => setTimeout(r, 15))
     assert.equal(container.querySelector<HTMLInputElement>('.dsh-fbcc-panel-search')?.value, 'Discarded')
     assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-11-old-dead"]'))
     assert.equal(routeCalls.filter(call => call.action === 'list').length, count)
     await act(async () => setFieldValue(container.querySelector<HTMLInputElement>('.dsh-fbcc-panel-search')!, ''))
     assert.ok(!container.querySelector('[data-dsh-fbcc-record="2026-12-10-old-formal"]'))
-    assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]'))
     assert.ok(!container.querySelector('[data-current]'))
     await act(async () => root!.unmount())
     root = undefined
+    if (toastRoot) { await act(async () => { toastRoot!.unmount() }); toastRoot = undefined }
+    toastEl.remove()
     client.dispose()
   } finally {
+    if (toastRoot) await act(async () => { toastRoot!.unmount() })
+    toastEl.remove()
     if (root) await act(async () => { root!.unmount() })
     container.innerHTML = ''
     document.head.innerHTML = ''
   }
 })
 
-test('workspace records preview and manage without a Session, then continue into the selected workspace only', async () => {
+test('workspace records preview markdown and companion files in master-detail pane without a Session', async () => {
   const container = document.getElementById('root')!
+  const toastEl = document.createElement('div')
+  document.body.appendChild(toastEl)
   const client = createMockClient({ locale: 'zh', form: createFakeForm().form, withContextMenus: true })
   const workspaceId = 'ws-empty'
   client.workspacesState.items.push({ workspaceId, title: 'Empty', path: '/empty', sessionIds: [] })
@@ -999,19 +1159,35 @@ test('workspace records preview and manage without a Session, then continue into
     const rootDir = body.workspaceId === workspaceId ? '/empty' : '/repo'
     if (body.action === 'workspace-config-get') return Response.json({ ok: true, workspaceConfig: {}, effective, rootDir })
     if (body.action === 'list' && failList) return Response.json({ ok: false, message: 'Offline' }, { status: 503 })
-    if (body.action === 'list') return Response.json({ ok: true, effective, rootDir, records: [{
-      name: '2026-12-28-example', title: 'Example', state: 'active', taskDir: task, readmePath: `${task}/README.md`,
-      files: [], hasPlaceholder: false, scratchEntries: 0,
-    }] })
-    if (body.action === 'preview') return Response.json({ ok: true, text: '# Example <b>body</b>', truncated: true })
+    if (body.action === 'list') return Response.json({
+      ok: true,
+      effective,
+      rootDir,
+      counts: { active: 1, archivedFormal: 0, archivedDeadbeef: 0 },
+      records: [{
+        name: '2026-12-28-example', title: 'Example', state: 'active', taskDir: task, readmePath: `${task}/README.md`,
+        files: ['README.md', 'plan.md'], hasPlaceholder: false, scratchEntries: 0,
+      }],
+    })
+    if (body.action === 'preview') {
+      return Response.json(body.file === 'plan.md'
+        ? { ok: true, file: 'plan.md', text: '# Plan doc', truncated: false }
+        : { ok: true, text: '# Example <b>body</b>', truncated: true })
+    }
     if (body.action === 'handoff') return Response.json({ ok: true, openingText: 'Resume', targets: [{
       kind: 'directory', path: `/empty/${task}/`, subpath: '2026-12-28-example/', label: 'Example', mention: `@/empty/${task}/`,
     }] })
     return Response.json({ ok: false, message: 'Denied' }, { status: 403 })
   })
   const root = createRoot(container)
+  let toastRoot: Root | undefined
   try {
     opened.apply(client.ctx)
+    const toastEntry = client.registeredSlots.getById('shell.overlay', 'dsh-file-based-context-continuation.toast')!
+    toastRoot = createRoot(toastEl)
+    await act(async () => {
+      toastRoot!.render(React.createElement(toastEntry.Component, (toastEntry.options.inject as () => Record<string, unknown>)()))
+    })
     const menu = client.registeredMenus[0]!
     const target = { workspaceId, path: '/empty', displayTitle: 'Empty' }
     const actions = async () => (await menu.resolve(target, new AbortController().signal))[0]!.children
@@ -1027,28 +1203,56 @@ test('workspace records preview and manage without a Session, then continue into
       }))
     })
     await render(false)
-    assert.deepEqual(calls.find(c => c.action === 'list'), { action: 'list', workspaceId, scope: 'all', includeDeadbeef: true })
-    const button = (text: string) => [...container.querySelectorAll('button')].find(el => el.textContent === text)!
-    assert.ok(button('接续').disabled)
-    await act(async () => button('Example').click())
+    await new Promise(r => setTimeout(r, 20))
+    assert.deepEqual(calls.find(c => c.action === 'list'), { action: 'list', workspaceId, scope: 'active' })
+    const continueBtn = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-action="continue"]')!
+    assert.ok(continueBtn.disabled)
+
+    // Clicking the row opens the inline master-detail reader (not a modal dialog) with MarkdownText omitHtml.
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record-open]')!.click())
+    await new Promise(r => setTimeout(r, 20))
+    assert.ok(!container.querySelector('[role="dialog"]'))
+    assert.ok(container.querySelector('[data-dsh-fbcc-reader]'))
     assert.deepEqual(calls.at(-1), { action: 'preview', workspaceId, task })
-    assert.equal(container.querySelector('[data-dsh-fbcc-preview]')?.textContent, '# Example <b>body</b>')
+    assert.equal(container.querySelector('[data-dsh-fbcc-preview]')?.textContent, '# Example body')
     assert.ok(!container.querySelector('[data-dsh-fbcc-preview] b'))
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click())
+
+    // Switch companion file tab inside the reader.
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-file-tab="plan.md"]')!.click())
+    await new Promise(r => setTimeout(r, 20))
+    assert.deepEqual(calls.at(-1), { action: 'preview', workspaceId, task, file: 'plan.md' })
+    assert.equal(container.querySelector('[data-dsh-fbcc-preview]')?.textContent, '# Plan doc')
+
+    // Close reader via Esc.
+    await act(async () => {
+      container.querySelector('[data-dsh-fbcc-reader]')!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    assert.ok(!container.querySelector('[data-dsh-fbcc-reader]'))
+
     failList = true
     await act(async () => container.querySelector<HTMLButtonElement>('.dsh-fbcc-panel-refresh')!.click())
+    await new Promise(r => setTimeout(r, 20))
     assert.equal(container.querySelector('[role="alert"] span')?.textContent, 'Offline')
-    assert.equal(container.querySelector('[data-selected] [data-dsh-fbcc-record-open]')?.textContent, 'Example')
+    assert.ok(container.querySelector('[data-selected] [data-dsh-fbcc-record-open]'))
     failList = false
-    await act(async () => button('重试').click())
+    const retryBtn = [...container.querySelectorAll('button')].find(el => el.textContent === '重试')!
+    await act(async () => retryBtn.click())
+    await new Promise(r => setTimeout(r, 20))
     assert.ok(!container.querySelector('[role="alert"]'))
-    await act(async () => button('归档').click())
+
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-action="archive"]')!.click())
+    await new Promise(r => setTimeout(r, 20))
     assert.deepEqual(calls.at(-1), { action: 'archive', workspaceId, task })
-    assert.equal(container.querySelector('[role="alert"] span')?.textContent, 'Denied')
+    assert.equal(toastEl.querySelector('[data-mock-toast]')?.textContent, 'Denieddone')
     assert.equal(client.createdSessions.length, 0)
     assert.equal(client.openedSessions.length, 0)
+
     await render(true)
-    await act(async () => { button('接续').dispatchEvent(new window.MouseEvent('click', { bubbles: true, altKey: true })) })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-action="continue"]')!
+        .dispatchEvent(new window.MouseEvent('click', { bubbles: true, altKey: true }))
+    })
+    await new Promise(r => setTimeout(r, 20))
     assert.deepEqual(calls.at(-1), { action: 'handoff', workspaceId, task, locale: 'zh' })
     assert.deepEqual(client.createdSessions, [{ workspaceId }])
     assert.deepEqual(client.openedSessions, ['s-new'])
@@ -1064,6 +1268,8 @@ test('workspace records preview and manage without a Session, then continue into
     assert.ok(!(await actions()).some((item: { id: string }) => item.id === 'manage-records'))
     await act(async () => toggle.click())
   } finally {
+    if (toastRoot) await act(async () => { toastRoot!.unmount() })
+    toastEl.remove()
     await act(async () => root.unmount())
     client.dispose()
     opened.restoreFetch()

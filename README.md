@@ -30,16 +30,24 @@ in Schemastery volatile `Config` (no string-equality guessing against built-in d
   append the opening prompt, and focus the composer without sending.
 - Open **Context records** in the left sidebar or right-click a workspace
   and choose **Context continuation → Manage records**.
-  Search, preview, archive and restore without creating a session.
-  Click a title to preview the first 256 KiB of its `README.md` as UTF-8 text.
-  You can copy stale references.
+  Browsing, search, reading, archiving, and restoring never create a session.
+  The list loads active records first with exact tab counts from the host and fetches archived records on demand.
+  Selecting a row opens a master-detail Markdown reading pane (side-by-side on wide views,
+  slide-over with Back / `Esc` on narrow views) supporting companion document tabs (up to 256 KiB UTF-8,
+  raw HTML omitted) along with continue, copy `@` reference, archive/restore, and close controls.
   **Continue** creates a draft in the selected workspace without inheriting another session's agent preset
   or archiving that session, even with `⌥` / `Alt` held.
 - Open **Context records** from the right-sidebar guide or assign a shortcut to manage the session's current directory.
-  The sidebar pins cited records and opens titles and available stale references in the native file viewer.
-- In either view, browse active and archived records (optionally showing `deadbeef/` discards), archive records
-  (with one-step promote/discard for substantive `.deadbeef` placeholders and inline `scratch/` confirmation),
-  and restore archived records with **Restore & continue** (primary), **Restore**, or **Read-only continue**.
+  The sidebar pins cited records, opens rows and available stale references in the native file viewer,
+  and lets the row menu insert `@folder/` directly into the current draft without starting a new session.
+- Rows use borderless two-line styling with balanced titles and hover/focus icon actions (always visible on touch).
+  Clean active records archive in one click with an **Undo** toast;
+  `.deadbeef` placeholders and non-empty `scratch/` directories open an anchored menu
+  to choose **Promote & archive** or **Discard to deadbeef** explicitly.
+  Archived records prioritize non-mutating **Read-only continue** and **Restore**,
+  with **Restore & continue** and **Restore & promote** in the menu.
+  Routine outcomes and errors use auto-dismissing native toasts; a compact external-reference warning bar appears only
+  when old Markdown references remain.
 - **Optional archive gesture**: Hold `⌥` / `Alt` while clicking the reply button or sidebar continue actions
   to archive the source session after switching.
 

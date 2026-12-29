@@ -236,6 +236,45 @@ export function createContinueFromContextAction(
   }
 }
 
+export interface InsertIntoSessionAction {
+  readonly canInsert: (sessionId: SessionId) => boolean
+  readonly insert: (sessionId: SessionId, targets: readonly MatchedContextTarget[]) => boolean
+}
+
+/** Insert validated context references directly into an active session's draft without creating a new session. */
+export function createInsertIntoSessionAction(ctx: Context, signal: AbortSignal): InsertIntoSessionAction {
+  return {
+    canInsert(sessionId) {
+      if (signal.aborted) return false
+      const binding = ctx.sessions.binding(sessionId)
+      if (binding === undefined) return false
+      const input = ctx.conversation.input.for(binding.ctx)
+      return typeof input.canInsertReferences === 'function' ? input.canInsertReferences() : true
+    },
+    insert(sessionId, targets) {
+      if (signal.aborted || targets.length === 0) return false
+      const binding = ctx.sessions.binding(sessionId)
+      if (binding === undefined) return false
+      const input = ctx.conversation.input.for(binding.ctx)
+      if (typeof input.canInsertReferences === 'function' && !input.canInsertReferences()) return false
+      const references: ReferenceInsert[] = targets.map(target => ({
+        source: 'reference',
+        ref: target.mention,
+        label: target.label,
+        appearance: target.kind === 'directory' ? 'folder' : 'file',
+        clipboardText: target.mention,
+      }))
+      if (!input.addReferences(references)) return false
+      try {
+        input.focus()
+      } catch {
+        // Focus is best-effort when the editor is mounting asynchronously.
+      }
+      return true
+    },
+  }
+}
+
 function sessionLocation(ctx: Context, sessionId: SessionId): { workspaceId: WorkspaceId } | { cwd?: string } {
   const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
   if (workspace !== undefined) return { workspaceId: workspace.workspaceId }

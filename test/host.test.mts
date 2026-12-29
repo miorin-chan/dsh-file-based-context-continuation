@@ -449,7 +449,7 @@ test('workspace previews read bounded UTF-8 only from regular record READMEs, in
   const host = createMockHost({ workspaces: { selected: root } })
   apply(host.ctx, {})
   t.after(host.dispose)
-  const preview = (task: string) => post(host.routes[0]!, { action: 'preview', workspaceId: 'selected', task })
+  const preview = (task: string, extra: Record<string, unknown> = {}) => post(host.routes[0]!, { action: 'preview', workspaceId: 'selected', task, ...extra })
   const task = 'archive/tasks/deadbeef/2026-12-28-demo'
   mkdirSync(join(root, task), { recursive: true })
   const prefix = 'a'.repeat(256 * 1024 - 1)
@@ -457,6 +457,23 @@ test('workspace previews read bounded UTF-8 only from regular record READMEs, in
   const result = await preview(task)
   assert.equal(result.json.truncated, true)
   assert.equal(result.json.text, prefix)
+  assert.equal('file' in result.json, false)
+
+  // Companion file preview allows 1-2 segment non-dot non-scratch regular files and blocks traversal/symlinks/scratch.
+  writeFileSync(join(root, task, 'plan.md'), '# Plan\n')
+  mkdirSync(join(root, task, 'docs'), { recursive: true })
+  writeFileSync(join(root, task, 'docs', 'notes.md'), '# Notes\n')
+  mkdirSync(join(root, task, 'scratch'), { recursive: true })
+  writeFileSync(join(root, task, 'scratch', 'tmp.md'), 'temp')
+  writeFileSync(join(root, task, '.secret'), 'hidden')
+  const companion = await preview(task, { file: 'docs/notes.md' })
+  assert.deepEqual(companion.json, { ok: true, action: 'preview', file: 'docs/notes.md', text: '# Notes\n', truncated: false })
+  for (const badFile of ['scratch/tmp.md', '.secret', '../README.md', 'a/b/c.md', '/etc/passwd', 'docs\\notes.md']) {
+    const rejected = await preview(task, { file: badFile })
+    assert.equal(rejected.json.reason, 'outside-context', badFile)
+  }
+  assert.equal((await preview(task, { path: 'plan.md' })).status, 400)
+
   const linked = 'tasks/2026-12-28-linked'
   mkdirSync(join(root, linked), { recursive: true })
   symlinkSync(join(root, task, 'README.md'), join(root, linked, 'README.md'))
@@ -467,6 +484,63 @@ test('workspace previews read bounded UTF-8 only from regular record READMEs, in
     assert.equal(rejected.json.text, undefined)
   }
   assert.equal((await preview('tasks/2026-12-28-missing')).status, 404)
+})
+
+test('read-only route fast-paths sessions.get + workingDirectory.get, returns counts, and supports establish', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'fbcc-fastpath-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'tasks', '2026-12-29-stub'), { recursive: true })
+  writeFileSync(join(root, 'tasks', '2026-12-29-stub', 'README.md'), '# Stub\n- Status: placeholder\n', 'utf8')
+  writeFileSync(join(root, 'tasks', '2026-12-29-stub', '.deadbeef'), '', 'utf8')
+
+  let resolveCalls = 0
+  let ensureCalls = 0
+  const routes: MockRoute[] = []
+  const cleanups: (() => void)[] = []
+  const session = { id: 'session-fast', header: { id: 'session-fast', cwd: root, origin: 'user' as const } }
+  const agent = { session }
+  const services: Record<string, unknown> = {
+    sessions: { get: (id: string) => (id === 'session-fast' ? session : undefined) },
+    workingDirectory: {
+      get: () => root,
+      ensure: async () => { ensureCalls += 1; return root },
+      host: () => undefined,
+    },
+    sessionController: {
+      resolveAgent: async () => { resolveCalls += 1; return { agent } },
+    },
+  }
+  const effect = (fn: () => () => void) => { const c = fn(); cleanups.push(c); return c }
+  const scope = { get: (k: string) => services[k], effect, connection: { fetch: { register: (r: MockRoute) => (routes.push(r), () => {}) } } }
+  const ctx = {
+    fiber: { id: 'fbcc-fast' },
+    get: (k: string) => services[k],
+    systemPrompt: { getSectionOrder: () => 9000, section: () => () => {} },
+    inject: (deps: readonly string[], cb: (s: unknown) => void) => { if (deps.includes('connection')) cb(scope) },
+    effect,
+    on: () => () => {},
+    emit: () => {},
+  }
+  apply(ctx as unknown as Context, Config({}))
+  t.after(() => { for (const c of cleanups.reverse()) c() })
+
+  const route = routes[0]!
+  const listed = await post(route, { action: 'list', sessionId: 'session-fast', scope: 'active' })
+  assert.equal(listed.status, 200)
+  assert.equal(resolveCalls, 0)
+  assert.equal(ensureCalls, 0)
+  assert.deepEqual(listed.json.counts, { active: 1, archivedFormal: 0, archivedDeadbeef: 0 })
+
+  const established = await post(route, { action: 'establish', sessionId: 'session-fast', task: 'tasks/2026-12-29-stub' })
+  assert.equal(established.status, 200)
+  assert.equal(established.json.hadPlaceholder, true)
+  assert.equal(existsSync(join(root, 'tasks', '2026-12-29-stub', '.deadbeef')), false)
+  assert.equal(resolveCalls, 0)
+
+  const handoff = await post(route, { action: 'handoff', sessionId: 'session-fast', task: '2026-12-29-stub' })
+  assert.equal(handoff.status, 200)
+  assert.equal(resolveCalls, 1)
+  assert.equal(ensureCalls, 1)
 })
 
 test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, handoff opening, and route writes', async () => {
