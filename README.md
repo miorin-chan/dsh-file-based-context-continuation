@@ -37,7 +37,9 @@ in Schemastery volatile `Config` (no string-equality guessing against built-in d
   raw HTML omitted) along with continue, copy `@` reference, archive/restore, and close controls.
   **Continue** creates a draft in the selected workspace without inheriting another session's agent preset
   or archiving that session, even with `⌥` / `Alt` held.
-- Open **Context records** from the right-sidebar guide or assign a shortcut to manage the session's current directory.
+- Open **Context records** from the right-sidebar guide or press **Mod+Shift+E** (`⌘⇧E`
+  on macOS, `Ctrl+Shift+E` elsewhere; rebindable in **Settings → Shortcuts**,
+  unbound on Linux Web) to manage the session's current directory.
   The sidebar pins cited records, opens rows and available stale references in the native file viewer,
   and lets the row menu insert `@folder/` directly into the current draft without starting a new session.
 - Rows use borderless two-line styling with balanced titles and hover/focus icon actions (always visible on touch).

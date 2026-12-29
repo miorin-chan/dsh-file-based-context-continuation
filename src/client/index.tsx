@@ -25,7 +25,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type {} from '@deepseek-ai/dsh-client-shortcuts/client'
+import type { ShortcutCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
@@ -68,6 +68,20 @@ declare const __DSH_LOAD_PANEL__: () => Promise<typeof import('./panel-chunk.js'
 const ASSISTANT_ACTIONS_SLOT = 'conversation.chat.assistant-actions'
 const CONFIG_SLOT = 'plugins.bundle.config'
 const OVERLAY_SLOT = 'shell.overlay'
+const SIDEBAR_SHORTCUT_BINDING = { code: 'KeyE', modifiers: ['primary', 'shift'] } as const
+
+/**
+ * Per-profile defaults for toggling the right-sidebar Context records tab (`Mod+Shift+E`).
+ * Linux Web is omitted because DSH's Web binding policy rejects this combination;
+ * there the command starts unbound and can be bound in Settings → Shortcuts.
+ */
+const SIDEBAR_SHORTCUT_DEFAULTS: ShortcutCommand['defaults'] = Object.freeze({
+  'desktop:macos': SIDEBAR_SHORTCUT_BINDING,
+  'desktop:windows': SIDEBAR_SHORTCUT_BINDING,
+  'desktop:linux': SIDEBAR_SHORTCUT_BINDING,
+  'web:macos': SIDEBAR_SHORTCUT_BINDING,
+  'web:windows': SIDEBAR_SHORTCUT_BINDING,
+})
 
 function placeholderFromForm(form: ConfigForm<ContextContinuationConfig> | undefined): boolean {
   if (form === undefined) return DEFAULT_CONFIG.placeholderByDefault
@@ -397,7 +411,12 @@ export function apply(ctx: Context): void {
       description: () => t('sidebarGuideDesc'),
     },
     shortcuts: {
-      sidebar: { id: SIDEBAR_SHORTCUT_ID, label: () => t('sidebarToggleShortcut'), aliases: ['context records', 'tasks', 'archive'] },
+      sidebar: {
+        id: SIDEBAR_SHORTCUT_ID,
+        label: () => t('sidebarToggleShortcut'),
+        defaults: SIDEBAR_SHORTCUT_DEFAULTS,
+        aliases: ['context records', 'tasks', 'archive'],
+      },
       workbench: { id: 'context-continuation.workbench.toggle', label: () => t('workbenchToggle') },
       close: { id: 'context-continuation.workbench.close', label: () => t('workbenchClose'), defaults: {} },
       refresh: { id: 'context-continuation.workbench.refresh', label: () => t('workbenchRefresh'), defaults: {} },

@@ -36,5 +36,5 @@ export const SIDEBAR_GUIDE_ID = 'context-records'
 /** Right-sidebar guide entry order (after Files=10, VCS=15, Terminal=20). */
 export const SIDEBAR_GUIDE_ORDER = 25
 
-/** Default-unbound shortcut command id toggling the context records right-sidebar view. */
+/** Shortcut command id toggling the context records right-sidebar view (Mod+Shift+E by default). */
 export const SIDEBAR_SHORTCUT_ID = 'context-continuation.view.toggle'

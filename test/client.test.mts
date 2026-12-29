@@ -7,6 +7,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import { bindingIssue, normalizeBinding, type ShortcutPlatform, type ShortcutRuntime } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { DEFAULT_CONFIG, DEFAULT_OPENINGS, type ContextContinuationConfig } from '@miorin/file-based-context-continuation/core'
 import {
   createTestConfigForm,
@@ -937,7 +938,25 @@ test('context records view loads active first with tab counts, uses toast undo a
     assert.equal(client.registeredTabs[0]!.title(), '上下文记录')
     assert.equal(client.registeredTabs[0]!.guide[0]!.order, 25)
     const shortcut = client.registeredShortcuts.find(item => item.id === 'context-continuation.view.toggle')!
-    assert.deepEqual(shortcut.defaults, {})
+    const expectedBinding = { code: 'KeyE', modifiers: ['primary', 'shift'] }
+    assert.deepEqual(shortcut.defaults, {
+      'desktop:macos': expectedBinding,
+      'desktop:windows': expectedBinding,
+      'desktop:linux': expectedBinding,
+      'web:macos': expectedBinding,
+      'web:windows': expectedBinding,
+    })
+    assert.equal(shortcut.defaults['web:linux'], undefined)
+    for (const [profile, binding] of Object.entries(shortcut.defaults)) {
+      const [runtime, platform] = profile.split(':') as [ShortcutRuntime, ShortcutPlatform]
+      assert.equal(bindingIssue(normalizeBinding(binding as typeof expectedBinding, platform), runtime, platform), null)
+    }
+    assert.equal(
+      bindingIssue(normalizeBinding(expectedBinding, 'linux'), 'web', 'linux'),
+      'unsupported-browser',
+    )
+    const workbenchShortcut = client.registeredShortcuts.find(item => item.id === 'context-continuation.workbench.toggle')!
+    assert.deepEqual(workbenchShortcut.defaults, {})
     assert.equal(shortcut.id, client.registeredTabs[0]!.guide[0]!.commandId)
 
     // Render sidebar body and verify subagent guard skips RPCs.
