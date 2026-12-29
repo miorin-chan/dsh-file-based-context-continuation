@@ -9,9 +9,11 @@
 本插件把这套工作方式收拢为一处独立、开箱即用的工具能力：
 
 1. **宿主提示词引导与生命周期工具**：在根会话注入精炼、可自定义的系统提示词，
-   指导模型把有效工作记录写入用户指定的目录（默认 `tasks`）并在回复结尾引用；
-   同时向根会话暴露 `context_records` 工具（`list` / `create` / `establish` / `archive` / `restore` / `audit`），
-   直接复用共享包的记录生命周期能力并跟随实时 `contextDir` 与会话工作目录。
+   指导模型把有效工作记录写入用户指定的目录（默认 `tasks`）并在回复结尾引用；同时向根会话暴露 `context_records` 工
+   具（`list` / `search` / `create` / `establish` / `archive` / `restore` / `audit`），直接复用共享包的记
+   录生命周期与滑动窗口查询能力（owner 界面路由通过 `surface: 'ui'` 与 `allowWindow: false` 保持全量列表，
+   模型工具默认窗口行为见[共享包 `DESIGN.md`](../../packages/file-based-context-continuation/DESIGN.md#核心不变量)）
+   并跟随实时 `contextDir` 与会话工作目录。
 2. **尾簇链接匹配、宿主目录核验与一键接续**：
    客户端默认仅从回复末尾连续的引用块提取 Markdown 文件或目录链接（跳过正文过程里的历史顺带提及，
    仅允许跨越引用块间的短冒号引导语，所有标题与无冒号短句均作为边界），按钮显隐纯前端零 RPC；点击接续时经同源
@@ -88,9 +90,9 @@
 
 - 默认配置下启用插件，根会话系统提示词包含 `tasks/` 记录与结尾引用要求，根会话可见 `context_records` 工具；
   子智能体会话不包含该段提示词也不可见/不可调用该工具。
-- `context_records` 在默认 `tasks` 或工作区 `.dsh/context-continuation.json` 配置的相对 `contextDir`（含嵌套
-  `docs/context`）与 `archiveRootDir` 下均能完成 `list`、`create`、`establish`、`archive`、`restore` 与 `audit`，
-  并在 `read-only` 下触发审批门控、拒绝非本地执行宿主。
+- `context_records` 在默认 `tasks` 或工作区 `.dsh/context-continuation.json` 配置的相对 `contextDir`（含
+  嵌套 `docs/context`）与 `archiveRootDir` 下均能完成 `list`、`search`、`create`、`establish`、`archive`、
+  `restore` 与 `audit`，并在 `read-only` 下触发审批门控、拒绝非本地执行宿主。
 - 工作区没有会话时，右键**管理记录**可直接浏览、搜索、预览、归档与恢复，全程不创建会话。
   选择接续只在选定工作区创建草稿，即使按住 `⌥`/`Alt` 也不归档其他会话。
 - 右栏置顶当前对话引用过的记录，单击记录行或可打开的旧路径引用进入原生预览，

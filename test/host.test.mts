@@ -186,6 +186,7 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
 
     const registry = host.toolRegistries[0]!
     const tool = registry.get(TOOL_NAME, host.agent)!
+    assertSupportedJsonSchema(tool.parameters)
     assertSupportedJsonSchema(tool.output!.schema)
     const assertOutputValid = (value: unknown, label: string) => {
       assert.deepEqual(validateJsonSchemaValue(tool.output!.schema, value), [], label)
@@ -193,6 +194,8 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     assert.equal(registry.get(TOOL_NAME, { session: { header: { origin: 'subagent' } } }), undefined)
     assert.deepEqual(registry.getAll({ session: { header: { origin: 'subagent' } } }), [])
     assert.equal(tool.isConcurrencySafe?.({ action: 'list' }), true)
+    assert.equal(tool.isConcurrencySafe?.({ action: 'search', query: 'stub' }), true)
+    assert.equal(tool.presentCall?.({ action: 'search', query: 'stub' })?.kind, 'read')
     assert.equal(tool.isConcurrencySafe?.({ action: 'create', slug: 'a', dryRun: true }), true)
     assert.equal(tool.isConcurrencySafe?.({ action: 'create', slug: 'a' }), false)
 
@@ -222,6 +225,17 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     assert.equal(stubSummary.omittedFiles, 3)
     assert.deepEqual(stubSummary.omittedDirs, ['node_modules/'])
 
+    const windowedList = await tool.execute({ action: 'list', scope: 'all', limit: 1, offset: 0 }, makeExec(host.agent)) as Record<string, unknown>
+    assertOutputValid(windowedList, 'windowed list')
+    assert.equal(windowedList.limit, 1)
+    assert.equal(windowedList.total, 2)
+    assert.equal(windowedList.nextOffset, 1)
+
+    const searched = await tool.execute({ action: 'search', query: 'stub', limit: 5 }, makeExec(host.agent)) as Record<string, unknown>
+    assertOutputValid(searched, 'search')
+    assert.equal(searched.action, 'search')
+    assert.equal((searched.records as { name: string }[])[0]?.name, '2026-12-24-stub')
+
     const audit = await tool.execute({ action: 'audit' }, makeExec(host.agent)) as ContextRecordsExecutionResult
     assertOutputValid(audit, 'audit with extraFilesTruncated')
     assert.ok(audit.action === 'audit' && audit.placeholders[0]?.assessment.extraFilesTruncated === true)
@@ -246,10 +260,13 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
 
     const roHost = createMockHost({ sessionCwd: root, sandboxMode: 'read-only', approvalOutcome: 'rejected' })
     apply(roHost.ctx, { placeholderByDefault: placeholderFlag.volatile })
-    const roArcDenied = await roHost.toolRegistries[0]!.get(TOOL_NAME, roHost.agent)!.execute({ action: 'archive', task: 'override' }, makeExec(roHost.agent)) as Record<string, unknown>
+    const roTool = roHost.toolRegistries[0]!.get(TOOL_NAME, roHost.agent)!
+    const roSearch = await roTool.execute({ action: 'search', query: 'stub' }, makeExec(roHost.agent)) as Record<string, unknown>
+    assert.ok(roSearch.ok === true && roHost.approvalCalls.length === 0)
+    const roArcDenied = await roTool.execute({ action: 'archive', task: 'override' }, makeExec(roHost.agent)) as Record<string, unknown>
     assert.ok(roArcDenied.reason === 'sandbox-denied' && roHost.approvalCalls.length === 1)
     assert.ok(roHost.approvalReasons[0]?.includes('custom-arc/docs/context'))
-    const roRestoreDenied = await roHost.toolRegistries[0]!.get(TOOL_NAME, roHost.agent)!.execute({ action: 'restore', task: 'override' }, makeExec(roHost.agent)) as Record<string, unknown>
+    const roRestoreDenied = await roTool.execute({ action: 'restore', task: 'override' }, makeExec(roHost.agent)) as Record<string, unknown>
     assert.ok(roRestoreDenied.reason === 'sandbox-denied' && roHost.approvalCalls.length === 2)
     assert.ok(roHost.approvalReasons[1]?.includes('custom-arc/docs/context'))
     assert.equal(tool.isConcurrencySafe?.({ action: 'restore', task: 'override', dryRun: true }), true)
@@ -318,6 +335,22 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     assert.equal((routeAll.json.records as { name: string; archiveBucket: string }[])[0]?.archiveBucket, 'formal')
     assert.equal((await post(route, { action: 'list', sessionId: 'session-1', scope: 'invalid' })).status, 400)
     assert.equal((await post(route, { action: 'list', sessionId: 'session-1', limit: 1 })).status, 400)
+    assert.equal((await post(route, { action: 'search', sessionId: 'session-1', query: 'demo' })).status, 400)
+
+    // UI route stays unbounded (>20 records returned in one list response).
+    for (let i = 1; i <= 22; i += 1) {
+      const rec = `records/2026-11-${String(i).padStart(2, '0')}-bulk-${i}`
+      mkdirSync(join(root, rec), { recursive: true })
+      writeFileSync(join(root, rec, 'README.md'), `# Bulk ${i}\n`, 'utf8')
+    }
+    const bulkRouteList = await post(route, { action: 'list', sessionId: 'session-1', scope: 'active' })
+    assert.equal(bulkRouteList.status, 200)
+    assert.equal((bulkRouteList.json.records as unknown[]).length, 22)
+    assert.equal(bulkRouteList.json.total, 22)
+    assert.equal('limit' in bulkRouteList.json, false)
+    for (let i = 1; i <= 22; i += 1) {
+      rmSync(join(root, `records/2026-11-${String(i).padStart(2, '0')}-bulk-${i}`), { recursive: true, force: true })
+    }
 
     // session-config-get returns effective config for standalone cwd sessions.
     const sessionCfg = await post(route, { action: 'session-config-get', sessionId: 'session-1' })

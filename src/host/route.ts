@@ -98,7 +98,7 @@ function parseOperation(target: Target, args: Record<string, unknown>): Operatio
     case 'archive':
     case 'restore':
     case 'list': {
-      const parsed = parseContextRecordsArgs(args, { allowIncludeDeadbeef: true })
+      const parsed = parseContextRecordsArgs(args, { allowIncludeDeadbeef: true, allowWindow: false })
       if (!parsed.ok) return invalid(parsed.message)
       if (parsed.value.action === action) return parsed.value
     }
@@ -188,7 +188,7 @@ async function execute(
   assertLocal(paths.contextDirAbs, rootDir)
   assertLocal(paths.archiveBaseAbs, rootDir)
   if (operation.action === 'preview') return json(await previewRecord(paths, operation.task, signal, operation.file))
-  const service = createContextContinuationService({ rootDir, ...effective, ignoreWorkspaceConfig: true, surface: 'tool' })
+  const service = createContextContinuationService({ rootDir, ...effective, ignoreWorkspaceConfig: true, surface: 'ui' })
   if (operation.action === 'handoff') return json(service.prepareHandoff(operation.args))
   const result = await service.executeRecords(operation, undefined, { signal })
   return json(result.action === 'list' ? { ...result, ...identity } : result)

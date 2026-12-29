@@ -125,12 +125,48 @@ const RECORD_SUMMARY_SCHEMA: JsonSchemaNode = {
   },
 }
 
+const SEARCH_MATCH_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['file', 'line', 'preview'],
+  properties: {
+    file: { type: 'string' },
+    line: { type: 'integer' },
+    preview: { type: 'string' },
+  },
+}
+
+const SEARCH_RECORD_HIT_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name', 'title', 'state', 'taskDir', 'files', 'hasPlaceholder', 'scratchEntries', 'matches'],
+  properties: {
+    ...RECORD_SUMMARY_SCHEMA.properties,
+    matches: {
+      type: 'array',
+      items: SEARCH_MATCH_SCHEMA,
+      description: 'Up to 3 line-level excerpt matches for this record.',
+    },
+  },
+}
+
+const COUNTS_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['active', 'archivedFormal', 'archivedDeadbeef'],
+  properties: {
+    active: { type: 'integer' },
+    archivedFormal: { type: 'integer' },
+    archivedDeadbeef: { type: 'integer' },
+  },
+}
+
 const OUTPUT_SCHEMA: JsonSchemaNode = {
   oneOf: [
     {
       type: 'object',
       additionalProperties: false,
-      required: ['ok', 'action', 'contextDir', 'archiveDir', 'scope', 'includeDeadbeef', 'counts', 'records'],
+      required: ['ok', 'action', 'contextDir', 'archiveDir', 'scope', 'includeDeadbeef', 'counts', 'total', 'offset', 'limit', 'records'],
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'list' },
@@ -138,17 +174,32 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
         archiveDir: { type: 'string' },
         scope: { type: 'string', enum: [...LIST_RECORDS_SCOPES] },
         includeDeadbeef: { type: 'boolean' },
-        counts: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['active', 'archivedFormal', 'archivedDeadbeef'],
-          properties: {
-            active: { type: 'integer' },
-            archivedFormal: { type: 'integer' },
-            archivedDeadbeef: { type: 'integer' },
-          },
-        },
+        counts: COUNTS_SCHEMA,
+        total: { type: 'integer' },
+        offset: { type: 'integer' },
+        limit: { type: 'integer' },
+        nextOffset: { type: 'integer' },
         records: { type: 'array', items: RECORD_SUMMARY_SCHEMA },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ok', 'action', 'contextDir', 'archiveDir', 'query', 'scope', 'includeDeadbeef', 'counts', 'total', 'offset', 'limit', 'records'],
+      properties: {
+        ok: { type: 'boolean', const: true },
+        action: { type: 'string', const: 'search' },
+        contextDir: { type: 'string' },
+        archiveDir: { type: 'string' },
+        query: { type: 'string' },
+        scope: { type: 'string', enum: [...LIST_RECORDS_SCOPES] },
+        includeDeadbeef: { type: 'boolean' },
+        counts: COUNTS_SCHEMA,
+        total: { type: 'integer' },
+        offset: { type: 'integer' },
+        limit: { type: 'integer' },
+        nextOffset: { type: 'integer' },
+        records: { type: 'array', items: SEARCH_RECORD_HIT_SCHEMA },
       },
     },
     {
@@ -392,6 +443,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       if (!parsed.ok) return true
       switch (parsed.value.action) {
         case 'list':
+        case 'search':
         case 'audit':
           return true
         case 'create':
@@ -406,6 +458,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       if (!parsed.ok) return undefined
       switch (parsed.value.action) {
         case 'list': return { card: 'generic', title: 'List context records', kind: 'read' }
+        case 'search': return { card: 'generic', title: `Search context records: ${parsed.value.query}`, kind: 'read' }
         case 'audit': return { card: 'generic', title: 'Audit context records', kind: 'read' }
         case 'create': return { card: 'generic', title: `Create record: ${parsed.value.slug}`, kind: 'edit' }
         case 'establish': return { card: 'generic', title: `Establish record: ${parsed.value.task}`, kind: 'edit' }
