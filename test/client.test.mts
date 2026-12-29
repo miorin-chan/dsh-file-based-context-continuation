@@ -523,6 +523,14 @@ test('workspace context menu toggles .dsh/context-continuation.json flags, edits
     assert.equal(String(input), RECORDS_API_PATH)
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     routeCalls.push(body)
+    if (body.action === 'preview') {
+      return Response.json({
+        ok: true,
+        action: 'preview',
+        text: '# Clean Record\n- 状态：进行中\n\n## 目标\nConcise goal summary.\n\n## 过程记录\nDetailed log...\n',
+        truncated: false,
+      })
+    }
     if (body.action === 'workspace-config-get') {
       return Response.json({ ok: true, action: 'workspace-config-get', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
     }
@@ -909,6 +917,14 @@ test('context records view loads active first with tab counts, uses toast undo a
         targets: [{ kind: 'directory', path: abs, subpath: `${target.name}/`, label: `${target.name}/`, mention: `@${abs}` }],
       })
     }
+    if (body.action === 'preview') {
+      return Response.json({
+        ok: true,
+        action: 'preview',
+        text: '# Clean Record\n- 状态：进行中\n\n## 目标\nConcise goal summary.\n\n## 过程记录\nDetailed log...\n',
+        truncated: false,
+      })
+    }
     if (body.action === 'workspace-config-get') {
       return Response.json({ ok: true, action: 'workspace-config-get', rootDir: '/repo', workspaceConfig: { contextDir: 'notes' }, effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true, requireTemplate: false, opening: { mode: 'builtin' } } })
     }
@@ -1023,12 +1039,43 @@ test('context records view loads active first with tab counts, uses toast undo a
     const activeRows = [...container.querySelectorAll('[data-dsh-fbcc-record]')].map(el => el.getAttribute('data-dsh-fbcc-record'))
     assert.deepEqual(activeRows, ['2026-12-20-clean', '2026-12-23-light-stub', '2026-12-22-heavy-stub'])
     assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]')?.getAttribute('data-current') === 'true')
+    assert.ok(!container.querySelector('button button'))
+    const cleanRow = container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]')!
+    assert.ok(cleanRow.querySelector('.dsh-fbcc-row-head .dsh-fbcc-row-tail [data-dsh-fbcc-action="open-readme"]'))
+    assert.ok(cleanRow.querySelector('.dsh-fbcc-row-under .dsh-fbcc-row-actions [data-dsh-fbcc-action="continue"]'))
+    assert.ok(cleanRow.querySelector('.dsh-fbcc-row-under .dsh-fbcc-row-actions [data-dsh-fbcc-action="archive"]'))
+    assert.ok(cleanRow.querySelector('.dsh-fbcc-row-under .dsh-fbcc-row-actions [data-dsh-fbcc-action="more"]'))
 
-    // Click row opens native file viewer.
+    // Click row opens the shared summary modal (without immediately opening native file viewer).
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-20-clean"] [data-dsh-fbcc-record-open]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+      cleanRow.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record-open]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
     })
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(openedResources.length, 0)
+    const summaryDialog = document.body.querySelector('[role="dialog"]')!
+    assert.ok(summaryDialog && summaryDialog.querySelector('[data-dsh-fbcc-summary-modal]'))
+    assert.deepEqual(plain(routeCalls.find(c => c.action === 'preview')), {
+      action: 'preview',
+      sessionId: 's-source',
+      task: 'notes/2026-12-20-clean',
+    })
+    const excerptText = summaryDialog.querySelector('[data-dsh-fbcc-summary-excerpt]')?.textContent ?? ''
+    assert.ok(excerptText.includes('Concise goal summary.'))
+    assert.ok(!excerptText.includes('Detailed log...'))
+
+    // Clicking Open README inside summary modal closes dialog and opens native file viewer.
+    await act(async () => {
+      summaryDialog.querySelector<HTMLButtonElement>('[data-dsh-fbcc-summary-open-readme]')!.click()
+    })
+    assert.ok(!document.body.querySelector('[role="dialog"]'))
     assert.equal(openedResources[0]?.address, 'dsh-resource://file/session/s-source//repo/notes/2026-12-20-clean/README.md')
+
+    // Clicking the right-side jump icon opens native file viewer directly without opening summary modal.
+    await act(async () => {
+      cleanRow.querySelector<HTMLButtonElement>('[data-dsh-fbcc-action="open-readme"]')!.click()
+    })
+    assert.ok(!document.body.querySelector('[role="dialog"]'))
+    assert.equal(openedResources[1]?.address, 'dsh-resource://file/session/s-source//repo/notes/2026-12-20-clean/README.md')
 
     // More menu inserts @folder/ into current draft and copies @ reference.
     await act(async () => {
@@ -1062,7 +1109,7 @@ test('context records view loads active first with tab counts, uses toast undo a
     const refLink = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-ref-link]')!
     assert.ok(refLink && refLink.textContent === 'docs/INDEX.md:3')
     await act(async () => { refLink.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
-    assert.equal(openedResources[1]?.address, 'dsh-resource://file/session/s-source//repo/docs/INDEX.md')
+    assert.equal(openedResources[2]?.address, 'dsh-resource://file/session/s-source//repo/docs/INDEX.md')
 
     // Click Toast Undo to restore the just-archived record cleanly.
     await act(async () => {
@@ -1191,7 +1238,7 @@ test('workspace records preview markdown and companion files in master-detail pa
     if (body.action === 'preview') {
       return Response.json(body.file === 'plan.md'
         ? { ok: true, file: 'plan.md', text: '# Plan doc', truncated: false }
-        : { ok: true, text: '# Example <b>body</b>', truncated: true })
+        : { ok: true, text: '# Example\n\nSummary <b>body</b>.', truncated: true })
     }
     if (body.action === 'handoff') return Response.json({ ok: true, openingText: 'Resume', targets: [{
       kind: 'directory', path: `/empty/${task}/`, subpath: '2026-12-28-example/', label: 'Example', mention: `@/empty/${task}/`,
@@ -1227,13 +1274,37 @@ test('workspace records preview markdown and companion files in master-detail pa
     const continueBtn = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-action="continue"]')!
     assert.ok(continueBtn.disabled)
 
-    // Clicking the row opens the inline master-detail reader (not a modal dialog) with MarkdownText omitHtml.
+    // Clicking the row opens the shared summary modal (not the reader pane) with MarkdownText omitHtml and companion files.
     await act(async () => container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record-open]')!.click())
     await new Promise(r => setTimeout(r, 20))
-    assert.ok(!container.querySelector('[role="dialog"]'))
+    const summaryDialog = document.body.querySelector('[role="dialog"]')!
+    assert.ok(summaryDialog && summaryDialog.querySelector('[data-dsh-fbcc-summary-modal]'))
+    assert.ok(!container.querySelector('[data-dsh-fbcc-reader]'))
+    assert.deepEqual(calls.at(-1), { action: 'preview', workspaceId, task })
+    assert.equal(summaryDialog.querySelector('[data-dsh-fbcc-summary-excerpt]')?.textContent, 'Summary body.')
+    assert.ok(!summaryDialog.querySelector('[data-dsh-fbcc-summary-excerpt] b'))
+
+    // Clicking a companion file chip in the summary modal closes it and opens ReaderPane directly on that file.
+    await act(async () => summaryDialog.querySelector<HTMLButtonElement>('[data-dsh-fbcc-summary-file="plan.md"]')!.click())
+    await new Promise(r => setTimeout(r, 20))
+    assert.ok(!document.body.querySelector('[role="dialog"]'))
+    assert.ok(container.querySelector('[data-dsh-fbcc-reader]'))
+    assert.deepEqual(calls.at(-1), { action: 'preview', workspaceId, task, file: 'plan.md' })
+    assert.equal(container.querySelector('[data-dsh-fbcc-preview]')?.textContent, '# Plan doc')
+
+    // Close reader via Esc.
+    await act(async () => {
+      container.querySelector('[data-dsh-fbcc-reader]')!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    assert.ok(!container.querySelector('[data-dsh-fbcc-reader]'))
+
+    // Clicking the row's right-side jump icon opens ReaderPane directly on README.md.
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-action="open-readme"]')!.click())
+    await new Promise(r => setTimeout(r, 20))
+    assert.ok(!document.body.querySelector('[role="dialog"]'))
     assert.ok(container.querySelector('[data-dsh-fbcc-reader]'))
     assert.deepEqual(calls.at(-1), { action: 'preview', workspaceId, task })
-    assert.equal(container.querySelector('[data-dsh-fbcc-preview]')?.textContent, '# Example body')
+    assert.equal(container.querySelector('[data-dsh-fbcc-preview]')?.textContent, '# Example\n\nSummary body.')
     assert.ok(!container.querySelector('[data-dsh-fbcc-preview] b'))
 
     // Switch companion file tab inside the reader.
@@ -1242,7 +1313,7 @@ test('workspace records preview markdown and companion files in master-detail pa
     assert.deepEqual(calls.at(-1), { action: 'preview', workspaceId, task, file: 'plan.md' })
     assert.equal(container.querySelector('[data-dsh-fbcc-preview]')?.textContent, '# Plan doc')
 
-    // Close reader via Esc.
+    // Close reader via Esc again.
     await act(async () => {
       container.querySelector('[data-dsh-fbcc-reader]')!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })

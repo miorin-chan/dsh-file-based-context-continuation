@@ -81,8 +81,7 @@ function parseOperation(target: Target, args: Record<string, unknown>): Operatio
     }
     case 'preview':
       if (
-        'workspaceId' in target
-        && keys.every(key => key === 'task' || key === 'file')
+        keys.every(key => key === 'task' || key === 'file')
         && typeof rest.task === 'string'
         && (rest.file === undefined || typeof rest.file === 'string')
       ) {

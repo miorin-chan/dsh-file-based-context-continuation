@@ -28,7 +28,9 @@ import {
   Input,
   MarkdownText,
   Menu,
+  Modal,
   SegmentedControl,
+  Tag,
   Tooltip,
   writeClipboard,
   type MarkdownLabels,
@@ -62,6 +64,7 @@ import {
 } from './continue.js'
 import { ContextContinueIcon } from './icon.js'
 import type { namespace } from './locales.js'
+import { extractReadmeSummary } from './summary.js'
 import type { FbccToastStore } from './toast.js'
 
 const RECORD_NAME_RE = /^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*$/
@@ -266,8 +269,10 @@ ${scriptBalanceCss('.dsh-fbcc-panel')}
 .dsh-fbcc-row {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  gap: 8px;
   min-width: 0;
+  padding: 7px 8px 7px 10px;
   border-radius: var(--dsw-radius-sm, 8px);
   transition: background-color 120ms ease;
 }
@@ -291,24 +296,42 @@ ${scriptBalanceCss('.dsh-fbcc-panel')}
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
-.dsh-fbcc-row-main {
+.dsh-fbcc-row-body {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
   flex: 1 1 auto;
   min-width: 0;
-  gap: 8px;
-  padding: 7px 8px 7px 10px;
+  gap: 3px;
+}
+.dsh-fbcc-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.dsh-fbcc-row-main {
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
   border: none;
-  border-radius: var(--dsw-radius-sm, 8px);
   background: transparent;
   color: inherit;
   text-align: start;
   cursor: pointer;
+  overflow: hidden;
 }
-.dsh-fbcc-row-main:disabled {
-  cursor: default;
+.dsh-fbcc-row-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
 }
 .dsh-fbcc-row-main:focus-visible {
+  outline: none;
+}
+.dsh-fbcc-row-main:focus-visible::after {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
@@ -316,7 +339,7 @@ ${scriptBalanceCss('.dsh-fbcc-panel')}
   flex: none;
   width: 6px;
   height: 6px;
-  margin-top: 6px;
+  margin-top: 7px;
   border-radius: 50%;
   corner-shape: round;
   background: var(--dsw-alias-state-business-primary);
@@ -339,14 +362,8 @@ ${scriptBalanceCss('.dsh-fbcc-panel')}
   border: 1px dashed var(--dsw-alias-state-warning-primary);
   box-sizing: border-box;
 }
-.dsh-fbcc-row-text {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-  gap: 2px;
-}
 .dsh-fbcc-row-title {
+  display: block;
   font-size: 13px;
   line-height: 18px;
   font-weight: 400;
@@ -359,7 +376,41 @@ ${scriptBalanceCss('.dsh-fbcc-panel')}
 .dsh-fbcc-row[data-selected] .dsh-fbcc-row-title {
   font-weight: 500;
 }
+.dsh-fbcc-row-tail {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+.dsh-fbcc-row-date {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dsh-fbcc-jump-readme-btn {
+  position: relative;
+  z-index: 1;
+}
+.dsh-fbcc-row-under {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dsh-fbcc-row-actions {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 1px;
+  margin-inline-start: -3px;
+}
 .dsh-fbcc-row-sub {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 11.5px;
   line-height: 16px;
   color: var(--dsw-alias-label-secondary);
@@ -368,49 +419,7 @@ ${scriptBalanceCss('.dsh-fbcc-panel')}
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dsh-fbcc-row-tail {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex: none;
-  min-width: 44px;
-  padding-inline-end: 6px;
-}
-.dsh-fbcc-row-date {
-  font-size: 11.5px;
-  line-height: 16px;
-  color: var(--dsw-alias-label-secondary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  padding-inline-end: 2px;
-}
-.dsh-fbcc-row-actions {
-  display: none;
-  align-items: center;
-  gap: 2px;
-}
-.dsh-fbcc-row:is(:focus-within, [data-menu-open]) .dsh-fbcc-row-date {
-  display: none;
-}
-.dsh-fbcc-row:is(:focus-within, [data-menu-open]) .dsh-fbcc-row-actions {
-  display: inline-flex;
-}
-@media (hover: hover) {
-  .dsh-fbcc-row:hover .dsh-fbcc-row-date {
-    display: none;
-  }
-  .dsh-fbcc-row:hover .dsh-fbcc-row-actions {
-    display: inline-flex;
-  }
-}
 @media (pointer: coarse) {
-  .dsh-fbcc-row-date {
-    display: none;
-  }
-  .dsh-fbcc-row-actions {
-    display: inline-flex;
-  }
   .dsh-fbcc-panel .dsh-fbcc-panel-search input {
     font-size: 16px;
   }
@@ -419,8 +428,8 @@ ${scriptBalanceCss('.dsh-fbcc-panel')}
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: none;
   border-radius: var(--dsw-radius-sm, 8px);
@@ -441,6 +450,102 @@ ${scriptBalanceCss('.dsh-fbcc-panel')}
     background: var(--dsw-alias-interactive-bg-active);
     color: var(--dsw-alias-label-primary);
   }
+}
+.dsh-fbcc-summary-modal.dsh-fbcc-summary-modal {
+  width: min(560px, 100%);
+}
+.dsh-fbcc-summary-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.dsh-fbcc-summary-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.dsh-fbcc-summary-date {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.dsh-fbcc-summary-excerpt {
+  max-height: min(240px, 38vh);
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  border: 0.5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-primary));
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--dsw-alias-label-primary);
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.dsh-fbcc-summary-excerpt pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.dsh-fbcc-summary-empty {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-fbcc-summary-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.dsh-fbcc-summary-section-label {
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-fbcc-summary-file-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.dsh-fbcc-summary-file-static {
+  padding: 2px 8px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  border: 0.5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-primary));
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+.dsh-fbcc-summary-more {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.dsh-fbcc-summary-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+.dsh-fbcc-summary-footer-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .dsh-fbcc-show-more {
   display: flex;
@@ -621,6 +726,10 @@ function formatRecordMention(rootDir: string, taskDir: string): string {
 
 function stripDatePrefix(name: string): string {
   return RECORD_NAME_RE.test(name) ? name.slice(11) : name
+}
+
+function fullDate(name: string): string {
+  return RECORD_NAME_RE.test(name) ? name.slice(0, 10) : ''
 }
 
 function shortDate(name: string, currentYear: string): string {
@@ -839,9 +948,311 @@ function isPreviewableCompanionFile(file: string): boolean {
   return parts.every(part => part !== '' && part !== '.' && part !== '..' && !part.startsWith('.'))
 }
 
+type RouteScope = { readonly workspaceId: WorkspaceId } | { readonly sessionId: SessionId }
+
+function useMarkdownLabels(t: PropsLocale<typeof namespace>['t']): MarkdownLabels {
+  return useMemo<MarkdownLabels>(() => ({
+    code: {
+      copyLabel: t('sidebarCodeCopy'),
+      copiedLabel: t('sidebarCodeCopied'),
+      toolbarLabels: {
+        codeLabel: t('sidebarCodeBlock'),
+        wrapLabel: t('sidebarCodeWrap'),
+        unwrapLabel: t('sidebarCodeUnwrap'),
+      },
+    },
+    footnotes: t('sidebarFootnotes'),
+  }), [t])
+}
+
+function useRecordPreview(
+  route: RouteScope,
+  taskDir: string,
+  file: string,
+  doFetch: TransportFetch,
+  signal: AbortSignal,
+  t: PropsLocale<typeof namespace>['t'],
+  enabled: boolean,
+): { readonly result: { readonly text: string; readonly truncated: boolean } | 'error' | null; readonly retry: () => void } {
+  const [result, setResult] = useState<{ text: string; truncated: boolean } | 'error' | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const workspaceId = 'workspaceId' in route ? route.workspaceId : undefined
+  const sessionId = 'sessionId' in route ? route.sessionId : undefined
+
+  useEffect(() => {
+    if (!enabled) {
+      setResult(null)
+      return
+    }
+    const controller = new AbortController()
+    const lifetime = AbortSignal.any([signal, controller.signal])
+    setResult(null)
+    const scope = sessionId !== undefined ? { sessionId } : { workspaceId }
+    const body = file === 'README.md'
+      ? { action: 'preview', ...scope, task: taskDir }
+      : { action: 'preview', ...scope, task: taskDir, file }
+    void postContextRecordsRoute(doFetch, body, lifetime, t('previewFailed'))
+      .then(data => {
+        if (!lifetime.aborted) {
+          setResult(data.ok === true && typeof data.text === 'string'
+            ? { text: data.text, truncated: data.truncated === true }
+            : 'error')
+        }
+      })
+      .catch(() => {
+        if (!lifetime.aborted) setResult('error')
+      })
+    return () => controller.abort()
+  }, [workspaceId, sessionId, taskDir, file, attempt, signal, doFetch, t, enabled])
+
+  const retry = useCallback(() => setAttempt(n => n + 1), [])
+  return { result, retry }
+}
+
+function RecordSummaryModal({
+  route,
+  record,
+  isCurrent,
+  isSession,
+  canCreate,
+  canArchive,
+  isBusy,
+  doFetch,
+  signal,
+  t,
+  canOpenDocument,
+  onOpenDocument,
+  onClose,
+  onAction,
+}: {
+  route: RouteScope
+  record: RecordRow
+  isCurrent: boolean
+  isSession: boolean
+  canCreate: boolean
+  canArchive: boolean
+  isBusy: boolean
+  doFetch: TransportFetch
+  signal: AbortSignal
+  t: PropsLocale<typeof namespace>['t']
+  canOpenDocument(record: RecordRow, file: string): boolean
+  onOpenDocument(record: RecordRow, file: string): void
+  onClose(): void
+  onAction(command: RecordAction): void
+}) {
+  const [archiveMenuOpen, setArchiveMenuOpen] = useState(false)
+  const mdLabels = useMarkdownLabels(t)
+  const hasReadme = record.readmePath !== undefined
+  const { result, retry } = useRecordPreview(route, record.taskDir, 'README.md', doFetch, signal, t, hasReadme)
+  const summary = useMemo(
+    () => (result !== null && result !== 'error' ? extractReadmeSummary(result.text) : null),
+    [result],
+  )
+  const archiveMenuItems = useMemo<readonly MenuEntry[]>(() => (
+    record.state === 'active' ? buildArchiveMenuItems(record, t) : []
+  ), [record, t])
+
+  const isDeadbeef = record.state === 'archived' && record.archiveBucket === 'deadbeef'
+  const needsArchiveMenu = record.state === 'active' && (record.hasPlaceholder || record.scratchEntries > 0)
+  const readmeOpenable = hasReadme && canOpenDocument(record, 'README.md')
+  const continueEnabled = !isDeadbeef && !isBusy && canCreate
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform)
+  const date = fullDate(record.name)
+
+  const lifecycleBadge = isDeadbeef
+    ? { tone: 'warning' as const, label: t('sidebarDeadbeefTag') }
+    : record.state === 'archived'
+      ? { tone: 'neutral' as const, label: t('recordStateArchived') }
+      : record.hasPlaceholder
+        ? { tone: 'warning' as const, label: t('recordPlaceholderTag') }
+        : { tone: 'success' as const, label: t('recordStateActive') }
+  const normalizedStatus = record.status?.trim()
+  const showStatusTag = Boolean(
+    normalizedStatus
+    && normalizedStatus.toLowerCase() !== lifecycleBadge.label.toLowerCase(),
+  )
+  const omittedFiles = record.omittedFiles ?? 0
+  const showFiles = record.files.length > 0 || omittedFiles > 0
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={record.title}
+      description={record.taskDir}
+      closeLabel={t('dialogClose')}
+      className="dsh-fbcc-summary-modal"
+      footer={(
+        <div className="dsh-fbcc-summary-footer">
+          <div className="dsh-fbcc-summary-footer-group">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<IconCopyOutlineRegular size={14} />}
+              onClick={() => onAction({ action: 'copy-ref' })}
+            >
+              {t('sidebarActionCopyRef')}
+            </Button>
+            {isSession && !isDeadbeef && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={isBusy}
+                onClick={() => {
+                  onClose()
+                  onAction({ action: 'insert' })
+                }}
+              >
+                {t('sidebarActionInsert')}
+              </Button>
+            )}
+          </div>
+          <div className="dsh-fbcc-summary-footer-group">
+            {record.state === 'active' ? (
+              needsArchiveMenu && typeof Menu === 'function' ? (
+                <Menu
+                  open={archiveMenuOpen}
+                  portal
+                  align="end"
+                  items={archiveMenuItems}
+                  onClose={() => setArchiveMenuOpen(false)}
+                  onSelect={(id) => {
+                    setArchiveMenuOpen(false)
+                    const cmd = parseArchiveMenuSelection(id, record)
+                    if (cmd) onAction(cmd)
+                  }}
+                  anchor={(
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={isBusy}
+                      aria-haspopup="menu"
+                      aria-expanded={archiveMenuOpen}
+                      icon={<IconArchiveOutlineRegular size={14} />}
+                      onClick={() => setArchiveMenuOpen(open => !open)}
+                    >
+                      {t('sidebarActionArchive')}
+                    </Button>
+                  )}
+                />
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={isBusy}
+                  icon={<IconArchiveOutlineRegular size={14} />}
+                  onClick={() => onAction({ action: 'archive', mode: 'default', dropScratch: false })}
+                >
+                  {t('sidebarActionArchive')}
+                </Button>
+              )
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isBusy}
+                icon={<IconUnarchiveOutlineRegular size={14} />}
+                onClick={() => onAction({ action: 'restore', continueAfter: false, establish: false, archiveSource: false })}
+              >
+                {t('sidebarActionRestore')}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              data-dsh-fbcc-summary-open-readme=""
+              data-modal-autofocus={!continueEnabled && readmeOpenable ? '' : undefined}
+              disabled={!readmeOpenable}
+              icon={<IconRightUpOutlineRegular size={14} />}
+              onClick={() => {
+                onClose()
+                onOpenDocument(record, 'README.md')
+              }}
+            >
+              {t('sidebarOpenReadme', { file: 'README.md' })}
+            </Button>
+            {!isDeadbeef && (
+              <Button
+                variant="primary"
+                size="sm"
+                data-modal-autofocus={continueEnabled ? '' : undefined}
+                disabled={isBusy || !canCreate}
+                title={canArchive ? t('archiveHint', { key: isMac ? '⌥' : 'Alt' }) : undefined}
+                icon={<ContextContinueIcon size={14} />}
+                onClick={event => onAction({ action: 'handoff', archiveSource: shouldArchiveOnClick(event, canArchive) })}
+              >
+                {record.state === 'active' ? t('sidebarActionContinue') : t('sidebarActionReadonlyContinue')}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    >
+      <div className="dsh-fbcc-summary-body" data-dsh-fbcc-summary-modal="">
+        <div className="dsh-fbcc-summary-meta">
+          <Tag tone={lifecycleBadge.tone}>{lifecycleBadge.label}</Tag>
+          {showStatusTag && <Tag tone="outline">{normalizedStatus}</Tag>}
+          {isCurrent && <Tag tone="info">{t('sidebarCurrentSessionTag')}</Tag>}
+          {record.scratchEntries > 0 && <Tag tone="warning">{t('sidebarScratchTag', { n: record.scratchEntries })}</Tag>}
+          {date !== '' && <span className="dsh-fbcc-summary-date">{date}</span>}
+        </div>
+
+        <div className="dsh-fbcc-summary-excerpt" data-dsh-fbcc-summary-excerpt="">
+          {!hasReadme ? (
+            <p className="dsh-fbcc-summary-empty">{t('summaryNoContent')}</p>
+          ) : result === null ? (
+            <p className="dsh-fbcc-summary-empty" role="status">{t('sidebarLoading')}</p>
+          ) : result === 'error' ? (
+            <div className="dsh-fbcc-reader-error" role="alert">
+              <span>{t('previewFailed')}</span>
+              <Button variant="outline" size="sm" onClick={retry}>{t('retry')}</Button>
+            </div>
+          ) : summary === null || summary.excerpt === '' ? (
+            <p className="dsh-fbcc-summary-empty">{t('summaryNoContent')}</p>
+          ) : typeof MarkdownText === 'function' ? (
+            <MarkdownText text={summary.excerpt} labels={mdLabels} omitHtml />
+          ) : (
+            <pre tabIndex={0}>{summary.excerpt}</pre>
+          )}
+        </div>
+
+        {showFiles && (
+          <div className="dsh-fbcc-summary-files">
+            <span className="dsh-fbcc-summary-section-label">{t('summarySectionFiles')}</span>
+            <div className="dsh-fbcc-summary-file-list">
+              {record.files.map(file => (
+                canOpenDocument(record, file) ? (
+                  <button
+                    key={file}
+                    type="button"
+                    className="dsh-fbcc-file-chip"
+                    data-dsh-fbcc-summary-file={file}
+                    onClick={() => {
+                      onClose()
+                      onOpenDocument(record, file)
+                    }}
+                  >
+                    {file}
+                  </button>
+                ) : (
+                  <span key={file} className="dsh-fbcc-summary-file-static">{file}</span>
+                )
+              ))}
+              {omittedFiles > 0 && (
+                <span className="dsh-fbcc-summary-more">{t('summaryMoreFiles', { n: omittedFiles })}</span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
 function ReaderPane({
   workspaceId,
   record,
+  initialFile,
   canCreate,
   isBusy,
   doFetch,
@@ -852,6 +1263,7 @@ function ReaderPane({
 }: {
   workspaceId: WorkspaceId
   record: RecordRow
+  initialFile?: string
   canCreate: boolean
   isBusy: boolean
   doFetch: TransportFetch
@@ -868,45 +1280,16 @@ function ReaderPane({
     return filtered.length > 0 ? filtered : ['README.md']
   }, [record.files, record.readmePath])
 
-  const [selectedFile, setSelectedFile] = useState<string>(files[0] ?? 'README.md')
-  const [result, setResult] = useState<{ text: string; truncated: boolean } | 'error' | null>(null)
-  const [retry, setRetry] = useState(0)
+  const [selectedFile, setSelectedFile] = useState<string>(initialFile ?? files[0] ?? 'README.md')
   const [archiveMenuOpen, setArchiveMenuOpen] = useState(false)
+  useEffect(() => {
+    if (initialFile !== undefined) setSelectedFile(initialFile)
+  }, [initialFile])
   const activeFile = files.includes(selectedFile) ? selectedFile : (files[0] ?? 'README.md')
 
-  useEffect(() => {
-    const controller = new AbortController()
-    const lifetime = AbortSignal.any([signal, controller.signal])
-    setResult(null)
-    const body = activeFile === 'README.md'
-      ? { action: 'preview', workspaceId, task: record.taskDir }
-      : { action: 'preview', workspaceId, task: record.taskDir, file: activeFile }
-    void postContextRecordsRoute(doFetch, body, lifetime, t('previewFailed'))
-      .then(data => {
-        if (!lifetime.aborted) {
-          setResult(data.ok === true && typeof data.text === 'string'
-            ? { text: data.text, truncated: data.truncated === true }
-            : 'error')
-        }
-      })
-      .catch(() => {
-        if (!lifetime.aborted) setResult('error')
-      })
-    return () => controller.abort()
-  }, [workspaceId, record.taskDir, activeFile, retry, signal, doFetch, t])
-
-  const mdLabels = useMemo<MarkdownLabels>(() => ({
-    code: {
-      copyLabel: t('sidebarCodeCopy'),
-      copiedLabel: t('sidebarCodeCopied'),
-      toolbarLabels: {
-        codeLabel: t('sidebarCodeBlock'),
-        wrapLabel: t('sidebarCodeWrap'),
-        unwrapLabel: t('sidebarCodeUnwrap'),
-      },
-    },
-    footnotes: t('sidebarFootnotes'),
-  }), [t])
+  const route = useMemo<RouteScope>(() => ({ workspaceId }), [workspaceId])
+  const { result, retry } = useRecordPreview(route, record.taskDir, activeFile, doFetch, signal, t, true)
+  const mdLabels = useMarkdownLabels(t)
 
   const archiveMenuItems = useMemo<readonly MenuEntry[]>(() => {
     if (record.state !== 'active') return []
@@ -1066,7 +1449,7 @@ function ReaderPane({
         ) : result === 'error' ? (
           <div className="dsh-fbcc-reader-error" role="alert">
             <span>{t('previewFailed')}</span>
-            <Button variant="outline" size="sm" onClick={() => setRetry(n => n + 1)}>{t('retry')}</Button>
+            <Button variant="outline" size="sm" onClick={retry}>{t('retry')}</Button>
           </div>
         ) : (
           <>
@@ -1152,7 +1535,8 @@ function RecordRowItem({
   readmeOpenable,
   currentYear,
   t,
-  onOpen,
+  onOpenSummary,
+  onOpenReadme,
   onAction,
   onRowKeyDown,
 }: {
@@ -1166,7 +1550,8 @@ function RecordRowItem({
   readmeOpenable: boolean
   currentYear: string
   t: PropsLocale<typeof namespace>['t']
-  onOpen(): void
+  onOpenSummary(): void
+  onOpenReadme(): void
   onAction(command: RecordAction): void
   onRowKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, openMore: () => void): void
 }) {
@@ -1202,7 +1587,9 @@ function RecordRowItem({
   ), [record, t])
 
   const moreMenuItems = useMemo<readonly MenuEntry[]>(() => {
-    const items: MenuEntry[] = []
+    const items: MenuEntry[] = [
+      { id: 'open-readme', label: t('sidebarOpenReadme', { file: 'README.md' }), disabled: !readmeOpenable },
+    ]
     if (record.state === 'active') {
       if (isSession) {
         items.push({ id: 'insert', label: t('sidebarActionInsert'), disabled: isBusy })
@@ -1230,11 +1617,14 @@ function RecordRowItem({
       items.push({ id: 'copy-ref', label: t('sidebarActionCopyRef') })
     }
     return items
-  }, [record, isSession, isBusy, canCreate, isDeadbeef, t])
+  }, [record, isSession, isBusy, canCreate, isDeadbeef, readmeOpenable, t])
 
   const handleMoreSelect = (id: string) => {
     setMoreMenu({ open: false })
     switch (id) {
+      case 'open-readme':
+        onOpenReadme()
+        return
       case 'insert':
         onAction({ action: 'insert' })
         return
@@ -1268,6 +1658,7 @@ function RecordRowItem({
   }
 
   const anyMenuOpen = archiveMenuOpen || moreMenu.open
+  const openReadmeLabel = t('sidebarOpenReadme', { file: 'README.md' })
 
   return (
     <div
@@ -1279,149 +1670,163 @@ function RecordRowItem({
       data-menu-open={anyMenuOpen || undefined}
       onContextMenu={handleContextMenu}
     >
-      <button
-        type="button"
-        className="dsh-fbcc-row-main"
-        data-dsh-fbcc-record-open=""
-        disabled={!readmeOpenable}
-        title={readmeOpenable && record.readmePath ? t('sidebarOpenReadme', { file: record.readmePath }) : undefined}
-        onClick={onOpen}
-        onKeyDown={event => onRowKeyDown(event, () => {
-          setArchiveMenuOpen(false)
-          setMoreMenu({ open: true })
-        })}
-      >
-        <span className="dsh-fbcc-row-dot" data-kind={dotKind} aria-hidden="true" />
-        <span className="dsh-fbcc-row-text">
-          <span className="dsh-fbcc-row-title"><BalancedText text={record.title} /></span>
-          <span className="dsh-fbcc-row-sub">{subParts.join(' · ')}</span>
-        </span>
-      </button>
+      <span className="dsh-fbcc-row-dot" data-kind={dotKind} aria-hidden="true" />
+      <div className="dsh-fbcc-row-body">
+        <div className="dsh-fbcc-row-head">
+          <button
+            type="button"
+            className="dsh-fbcc-row-main"
+            data-dsh-fbcc-record-open=""
+            onClick={onOpenSummary}
+            onKeyDown={event => onRowKeyDown(event, () => {
+              setArchiveMenuOpen(false)
+              setMoreMenu({ open: true })
+            })}
+          >
+            <span className="dsh-fbcc-row-title"><BalancedText text={record.title} /></span>
+          </button>
+          <div className="dsh-fbcc-row-tail">
+            <span className="dsh-fbcc-row-date" aria-hidden="true">{shortDate(record.name, currentYear)}</span>
+            <Tooltip label={openReadmeLabel} side="bottom">
+              <button
+                type="button"
+                className="dsh-fbcc-icon-btn dsh-fbcc-jump-readme-btn"
+                data-dsh-fbcc-action="open-readme"
+                aria-label={openReadmeLabel}
+                disabled={!readmeOpenable}
+                onClick={onOpenReadme}
+              >
+                <IconRightUpOutlineRegular size={14} />
+              </button>
+            </Tooltip>
+          </div>
+        </div>
 
-      <div className="dsh-fbcc-row-tail">
-        <span className="dsh-fbcc-row-date" aria-hidden="true">{shortDate(record.name, currentYear)}</span>
-        <div className="dsh-fbcc-row-actions">
-          {record.state === 'active' ? (
-            <>
-              <Tooltip label={`${t('sidebarActionContinue')}${archiveHint}`} side="bottom">
-                <button
-                  type="button"
-                  className="dsh-fbcc-icon-btn"
-                  data-dsh-fbcc-action="continue"
-                  aria-label={t('sidebarActionContinue')}
-                  disabled={isBusy || !canCreate}
-                  onClick={event => onAction({ action: 'handoff', archiveSource: shouldArchiveOnClick(event, canArchive) })}
-                >
-                  <ContextContinueIcon size={14} />
-                </button>
-              </Tooltip>
-              {needsArchiveMenu && typeof Menu === 'function' ? (
-                <Menu
-                  open={archiveMenuOpen}
-                  portal
-                  align="end"
-                  items={archiveMenuItems}
-                  onClose={() => setArchiveMenuOpen(false)}
-                  onSelect={(id) => {
-                    setArchiveMenuOpen(false)
-                    const cmd = parseArchiveMenuSelection(id, record)
-                    if (cmd) onAction(cmd)
-                  }}
-                  anchor={(
-                    <Tooltip label={t('sidebarActionArchive')} side="bottom">
-                      <button
-                        type="button"
-                        className="dsh-fbcc-icon-btn"
-                        data-dsh-fbcc-action="archive"
-                        aria-label={t('sidebarActionArchive')}
-                        aria-haspopup="menu"
-                        aria-expanded={archiveMenuOpen}
-                        disabled={isBusy}
-                        onClick={() => {
-                          setMoreMenu({ open: false })
-                          setArchiveMenuOpen(open => !open)
-                        }}
-                      >
-                        <IconArchiveOutlineRegular size={14} />
-                      </button>
-                    </Tooltip>
-                  )}
-                />
-              ) : (
-                <Tooltip label={t('sidebarActionArchive')} side="bottom">
-                  <button
-                    type="button"
-                    className="dsh-fbcc-icon-btn"
-                    data-dsh-fbcc-action="archive"
-                    aria-label={t('sidebarActionArchive')}
-                    disabled={isBusy}
-                    onClick={() => onAction({ action: 'archive', mode: 'default', dropScratch: false })}
-                  >
-                    <IconArchiveOutlineRegular size={14} />
-                  </button>
-                </Tooltip>
-              )}
-            </>
-          ) : (
-            <>
-              {!isDeadbeef && (
-                <Tooltip label={`${t('sidebarActionReadonlyContinue')}${archiveHint}`} side="bottom">
+        <div className="dsh-fbcc-row-under">
+          <div className="dsh-fbcc-row-actions">
+            {record.state === 'active' ? (
+              <>
+                <Tooltip label={`${t('sidebarActionContinue')}${archiveHint}`} side="bottom">
                   <button
                     type="button"
                     className="dsh-fbcc-icon-btn"
                     data-dsh-fbcc-action="continue"
-                    aria-label={t('sidebarActionReadonlyContinue')}
+                    aria-label={t('sidebarActionContinue')}
                     disabled={isBusy || !canCreate}
                     onClick={event => onAction({ action: 'handoff', archiveSource: shouldArchiveOnClick(event, canArchive) })}
                   >
-                    <ContextContinueIcon size={14} />
+                    <ContextContinueIcon size={13} />
                   </button>
                 </Tooltip>
-              )}
-              <Tooltip label={t('sidebarActionRestore')} side="bottom">
-                <button
-                  type="button"
-                  className="dsh-fbcc-icon-btn"
-                  data-dsh-fbcc-action="restore"
-                  aria-label={t('sidebarActionRestore')}
-                  disabled={isBusy}
-                  onClick={() => onAction({ action: 'restore', continueAfter: false, establish: false, archiveSource: false })}
-                >
-                  <IconUnarchiveOutlineRegular size={14} />
-                </button>
-              </Tooltip>
-            </>
-          )}
-          {typeof Menu === 'function' && (
-            <Menu
-              open={moreMenu.open}
-              portal
-              contextual={moreMenu.point !== undefined}
-              anchorPoint={moreMenu.point}
-              align="end"
-              items={moreMenuItems}
-              onClose={() => setMoreMenu({ open: false })}
-              onSelect={handleMoreSelect}
-              anchor={(
-                <Tooltip label={t('sidebarActionMore')} side="bottom">
+                {needsArchiveMenu && typeof Menu === 'function' ? (
+                  <Menu
+                    open={archiveMenuOpen}
+                    portal
+                    align="start"
+                    items={archiveMenuItems}
+                    onClose={() => setArchiveMenuOpen(false)}
+                    onSelect={(id) => {
+                      setArchiveMenuOpen(false)
+                      const cmd = parseArchiveMenuSelection(id, record)
+                      if (cmd) onAction(cmd)
+                    }}
+                    anchor={(
+                      <Tooltip label={t('sidebarActionArchive')} side="bottom">
+                        <button
+                          type="button"
+                          className="dsh-fbcc-icon-btn"
+                          data-dsh-fbcc-action="archive"
+                          aria-label={t('sidebarActionArchive')}
+                          aria-haspopup="menu"
+                          aria-expanded={archiveMenuOpen}
+                          disabled={isBusy}
+                          onClick={() => {
+                            setMoreMenu({ open: false })
+                            setArchiveMenuOpen(open => !open)
+                          }}
+                        >
+                          <IconArchiveOutlineRegular size={13.5} />
+                        </button>
+                      </Tooltip>
+                    )}
+                  />
+                ) : (
+                  <Tooltip label={t('sidebarActionArchive')} side="bottom">
+                    <button
+                      type="button"
+                      className="dsh-fbcc-icon-btn"
+                      data-dsh-fbcc-action="archive"
+                      aria-label={t('sidebarActionArchive')}
+                      disabled={isBusy}
+                      onClick={() => onAction({ action: 'archive', mode: 'default', dropScratch: false })}
+                    >
+                      <IconArchiveOutlineRegular size={13.5} />
+                    </button>
+                  </Tooltip>
+                )}
+              </>
+            ) : (
+              <>
+                {!isDeadbeef && (
+                  <Tooltip label={`${t('sidebarActionReadonlyContinue')}${archiveHint}`} side="bottom">
+                    <button
+                      type="button"
+                      className="dsh-fbcc-icon-btn"
+                      data-dsh-fbcc-action="continue"
+                      aria-label={t('sidebarActionReadonlyContinue')}
+                      disabled={isBusy || !canCreate}
+                      onClick={event => onAction({ action: 'handoff', archiveSource: shouldArchiveOnClick(event, canArchive) })}
+                    >
+                      <ContextContinueIcon size={13} />
+                    </button>
+                  </Tooltip>
+                )}
+                <Tooltip label={t('sidebarActionRestore')} side="bottom">
                   <button
                     type="button"
                     className="dsh-fbcc-icon-btn"
-                    data-dsh-fbcc-action="more"
-                    aria-label={t('sidebarActionMore')}
-                    aria-haspopup="menu"
-                    aria-expanded={moreMenu.open}
-                    onClick={() => {
-                      setArchiveMenuOpen(false)
-                      setMoreMenu(prev => ({ open: !prev.open }))
-                    }}
+                    data-dsh-fbcc-action="restore"
+                    aria-label={t('sidebarActionRestore')}
+                    disabled={isBusy}
+                    onClick={() => onAction({ action: 'restore', continueAfter: false, establish: false, archiveSource: false })}
                   >
-                    <IconEllipsisOutlineRegular size={14} />
+                    <IconUnarchiveOutlineRegular size={13.5} />
                   </button>
                 </Tooltip>
-              )}
-            />
-          )}
+              </>
+            )}
+            {typeof Menu === 'function' && (
+              <Menu
+                open={moreMenu.open}
+                portal
+                contextual={moreMenu.point !== undefined}
+                anchorPoint={moreMenu.point}
+                align="start"
+                items={moreMenuItems}
+                onClose={() => setMoreMenu({ open: false })}
+                onSelect={handleMoreSelect}
+                anchor={(
+                  <Tooltip label={t('sidebarActionMore')} side="bottom">
+                    <button
+                      type="button"
+                      className="dsh-fbcc-icon-btn"
+                      data-dsh-fbcc-action="more"
+                      aria-label={t('sidebarActionMore')}
+                      aria-haspopup="menu"
+                      aria-expanded={moreMenu.open}
+                      onClick={() => {
+                        setArchiveMenuOpen(false)
+                        setMoreMenu(prev => ({ open: !prev.open }))
+                      }}
+                    >
+                      <IconEllipsisOutlineRegular size={13.5} />
+                    </button>
+                  </Tooltip>
+                )}
+              />
+            )}
+          </div>
+          <span className="dsh-fbcc-row-sub">{subParts.join(' · ')}</span>
         </div>
       </div>
     </div>
@@ -1512,7 +1917,11 @@ function RecordsList({
   const citedNames = useMemo(() => (citedKey === '' ? new Set<string>() : new Set(citedKey.split('\n'))), [citedKey])
   const canArchive = target.kind === 'session' && target.canArchive
   const workspaceId = view.workspace?.workspaceId
-  const route = useMemo(() => (sessionId === undefined ? { workspaceId } : { sessionId }), [sessionId, workspaceId])
+  const workspaceTargetId = target.kind === 'workspace' ? target.workspaceId : undefined
+  const route = useMemo<RouteScope>(
+    () => (workspaceTargetId !== undefined ? { workspaceId: workspaceTargetId } : { sessionId: sessionId! }),
+    [workspaceTargetId, sessionId],
+  )
   // A Session may have changed its working directory since joining the Workspace.
   const sharesRoot = target.kind === 'workspace' || (cwd !== undefined && cwd === view.workspace?.path)
   const key = useSyncExternalStore(
@@ -1534,7 +1943,8 @@ function RecordsList({
   })
   const { scope, search, selected, includeDeadbeef } = state
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
-  const [preview, setPreview] = useState<RecordRow | null>(null)
+  const [summaryTarget, setSummaryTarget] = useState<RecordRow | null>(null)
+  const [reader, setReader] = useState<{ record: RecordRow; file: string } | null>(null)
   const [isBusy, setBusy] = useState(false)
   const [extWarning, setExtWarning] = useState<ExternalRefWarning | null>(null)
   const mountedRef = useRef(true)
@@ -1633,6 +2043,21 @@ function RecordsList({
     if (view.kind === 'session' && canOpenFile(path)) {
       view.info.tab.actions.openResource(address(path), { preferNewPane: true })
     }
+  }
+  const docPathFor = (record: RecordRow, file: string) => (
+    file === 'README.md' && record.readmePath !== undefined ? record.readmePath : `${record.taskDir}/${file}`
+  )
+  const canOpenDocument = (record: RecordRow, file: string): boolean => {
+    if (!isPreviewableCompanionFile(file)) return false
+    const hasFile = file === 'README.md' ? record.readmePath !== undefined : record.files.includes(file)
+    if (!hasFile) return false
+    return target.kind === 'workspace' ? true : canOpenFile(docPathFor(record, file))
+  }
+  const openDocument = (record: RecordRow, file: string): void => {
+    if (!canOpenDocument(record, file)) return
+    save({ selected: record.taskDir })
+    if (target.kind === 'workspace') setReader({ record, file })
+    else openFile(docPathFor(record, file))
   }
 
   async function runHandoff(task: string, archiveSource: boolean) {
@@ -1755,7 +2180,8 @@ function RecordsList({
       }
       const refs = parseExternalRefs(data.externalReferences)
       if (mountedRef.current) {
-        if (preview?.taskDir === record.taskDir) setPreview(null)
+        if (reader?.record.taskDir === record.taskDir) setReader(null)
+        if (summaryTarget?.taskDir === record.taskDir) setSummaryTarget(null)
         setExtWarning(refs.length > 0 ? { name, refs, expanded: refs.length <= 5 } : null)
       }
       if (command.action === 'archive') {
@@ -1826,7 +2252,10 @@ function RecordsList({
   const shownRows = filteredRows.slice(0, visibleCount)
   const remainingCount = filteredRows.length - shownRows.length
   const currentYear = String(new Date().getFullYear())
-  const hasReader = target.kind === 'workspace' && preview !== null
+  const activeSummaryRecord = summaryTarget === null
+    ? null
+    : (scopeRows?.find(row => row.taskDir === summaryTarget.taskDir) ?? summaryTarget)
+  const hasReader = target.kind === 'workspace' && reader !== null
 
   const handleRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, openMore: () => void) => {
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -2035,13 +2464,16 @@ function RecordsList({
               <>
                 {shownRows.map((record) => {
                   const isCurrent = record.state === 'active' && citedNames.has(record.name)
-                  const readmeOpenable = record.readmePath !== undefined && (target.kind === 'workspace' || canOpenFile(record.readmePath))
+                  const readmeOpenable = canOpenDocument(record, 'README.md')
+                  const rowSelected = selected === record.taskDir
+                    || reader?.record.taskDir === record.taskDir
+                    || activeSummaryRecord?.taskDir === record.taskDir
                   return (
                     <RecordRowItem
                       key={`${record.state}:${record.taskDir}`}
                       record={record}
                       isCurrent={isCurrent}
-                      isSelected={selected === record.taskDir || preview?.taskDir === record.taskDir}
+                      isSelected={rowSelected}
                       isSession={target.kind === 'session'}
                       canCreate={canCreate}
                       canArchive={canArchive}
@@ -2049,11 +2481,11 @@ function RecordsList({
                       readmeOpenable={readmeOpenable}
                       currentYear={currentYear}
                       t={t}
-                      onOpen={() => {
+                      onOpenSummary={() => {
                         save({ selected: record.taskDir })
-                        if (target.kind === 'workspace') setPreview(record)
-                        else if (record.readmePath !== undefined) openFile(record.readmePath)
+                        setSummaryTarget(record)
                       }}
+                      onOpenReadme={() => openDocument(record, 'README.md')}
                       onAction={(command) => { void run(record, command) }}
                       onRowKeyDown={handleRowKeyDown}
                     />
@@ -2075,27 +2507,48 @@ function RecordsList({
           </div>
         </div>
 
-        {hasReader && preview !== null && (
+        {hasReader && reader !== null && (
           <ReaderPane
-            key={preview.taskDir}
+            key={reader.record.taskDir}
             workspaceId={target.workspaceId}
-            record={preview}
+            record={reader.record}
+            initialFile={reader.file}
             canCreate={canCreate}
             isBusy={isBusy}
             doFetch={doFetch}
             signal={signal}
             t={t}
             onClose={() => {
-              const prevTask = preview.taskDir
-              setPreview(null)
+              const prevTask = reader.record.taskDir
+              setReader(null)
               const el = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-dsh-fbcc-record]') ?? [])]
                 .find(node => node.getAttribute('data-selected') === 'true' || node.getAttribute('data-dsh-fbcc-record') === prevTask.split('/').at(-1))
               el?.querySelector<HTMLButtonElement>('.dsh-fbcc-row-main')?.focus()
             }}
-            onAction={(command) => { void run(preview, command) }}
+            onAction={(command) => { void run(reader.record, command) }}
           />
         )}
       </div>
+
+      {activeSummaryRecord !== null && (
+        <RecordSummaryModal
+          key={activeSummaryRecord.taskDir}
+          route={route}
+          record={activeSummaryRecord}
+          isCurrent={activeSummaryRecord.state === 'active' && citedNames.has(activeSummaryRecord.name)}
+          isSession={target.kind === 'session'}
+          canCreate={canCreate}
+          canArchive={canArchive}
+          isBusy={isBusy}
+          doFetch={doFetch}
+          signal={signal}
+          t={t}
+          canOpenDocument={canOpenDocument}
+          onOpenDocument={openDocument}
+          onClose={() => setSummaryTarget(null)}
+          onAction={(command) => { void run(activeSummaryRecord, command) }}
+        />
+      )}
     </div>
   )
 }

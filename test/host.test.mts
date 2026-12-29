@@ -427,6 +427,9 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     const subHost = createMockHost({ sessionCwd: root, sessionOrigin: 'subagent' })
     apply(subHost.ctx, {})
     assert.equal((await post(subHost.routes[0]!, { action: 'list', sessionId: 'session-1' })).status, 403)
+    const subPreview = await post(subHost.routes[0]!, { action: 'preview', sessionId: 'session-1', task: 'records/2026-12-24-demo' })
+    assert.equal(subPreview.status, 403)
+    assert.equal(subPreview.json.reason, 'subagent-excluded')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -481,7 +484,7 @@ test('records reject ambiguous scopes, cross-scope options and paths outside the
     { action: 'list' }, { action: 'list', workspaceId: '' }, { action: 'list', workspaceId, sessionId },
     { action: 'archive', workspaceId, sessionId: null, task }, { action: 'list', workspaceId, rootDir: root },
     { action: 'session-config-get', workspaceId }, { action: 'workspace-config-set', sessionId, reset: true },
-    { action: 'preview', sessionId, task }, { action: 'preview', workspaceId, task, path: 'README.md' },
+    { action: 'preview', sessionId, task, path: 'README.md' }, { action: 'preview', workspaceId, task, path: 'README.md' },
     { action: 'handoff', workspaceId, task, contextDir: root },
   ]) {
     const rejected = await post(route, request)
@@ -490,6 +493,7 @@ test('records reject ambiguous scopes, cross-scope options and paths outside the
   }
   assert.equal(host.getResolvedSessions(), 0)
   assert.equal((await post(route, { action: 'list', sessionId })).json.reason, 'non-local-host')
+  assert.equal((await post(route, { action: 'preview', sessionId, task })).json.reason, 'non-local-host')
   assert.equal((await post(route, { action: 'list', workspaceId: 'unknown' })).json.reason, 'not-found')
   assert.equal((await post(route, { action: 'preview', workspaceId, task: `../${task}` })).json.reason, 'outside-context')
   symlinkSync(join(root, 'tasks'), join(selected, 'tasks'), 'dir')
@@ -593,6 +597,12 @@ test('read-only route fast-paths sessions.get + workingDirectory.get, returns co
   assert.equal(resolveCalls, 0)
   assert.equal(ensureCalls, 0)
   assert.deepEqual(listed.json.counts, { active: 1, archivedFormal: 0, archivedDeadbeef: 0 })
+
+  const previewed = await post(route, { action: 'preview', sessionId: 'session-fast', task: 'tasks/2026-12-29-stub' })
+  assert.equal(previewed.status, 200)
+  assert.equal(previewed.json.text, '# Stub\n- Status: placeholder\n')
+  assert.equal(resolveCalls, 0)
+  assert.equal(ensureCalls, 0)
 
   const established = await post(route, { action: 'establish', sessionId: 'session-fast', task: 'tasks/2026-12-29-stub' })
   assert.equal(established.status, 200)

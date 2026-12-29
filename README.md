@@ -32,17 +32,22 @@ in Schemastery volatile `Config` (no string-equality guessing against built-in d
   and choose **Context continuation → Manage records**.
   Browsing, search, reading, archiving, and restoring never create a session.
   The list loads active records first with exact tab counts from the host and fetches archived records on demand.
-  Selecting a row opens a master-detail Markdown reading pane (side-by-side on wide views,
-  slide-over with Back / `Esc` on narrow views) supporting companion document tabs (up to 256 KiB UTF-8,
-  raw HTML omitted) along with continue, copy `@` reference, archive/restore, and close controls.
+  Clicking a row opens a shared summary modal (status and date tags, a bounded `README.md` lead
+  or first-section excerpt, clickable companion files, and quick actions).
+  Clicking the trailing `↗` button on a row (or a file chip in the modal) opens the full document:
+  the master-detail Markdown reading pane on wide/narrow workbench views (with companion tabs up to 256 KiB UTF-8,
+  raw HTML omitted, continue, copy `@` reference, archive/restore, and close controls).
   **Continue** creates a draft in the selected workspace without inheriting another session's agent preset
   or archiving that session, even with `⌥` / `Alt` held.
 - Open **Context records** from the right-sidebar guide or press **Mod+Shift+E** (`⌘⇧E`
   on macOS, `Ctrl+Shift+E` elsewhere; rebindable in **Settings → Shortcuts**,
   unbound on Linux Web) to manage the session's current directory.
-  The sidebar pins cited records, opens rows and available stale references in the native file viewer,
+  The sidebar pins cited records, opens the same summary modal on row click,
+  opens full documents and available stale references in the native file viewer via the `↗` button or modal links,
   and lets the row menu insert `@folder/` directly into the current draft without starting a new session.
-- Rows use borderless two-line styling with balanced titles and hover/focus icon actions (always visible on touch).
+- Rows share one borderless two-line layout with balanced titles, the short date and `↗` **Open README.md** button
+  on the right, and always-visible compact icon actions aligned beneath the title start (followed
+  by secondary metadata).
   Clean active records archive in one click with an **Undo** toast;
   `.deadbeef` placeholders and non-empty `scratch/` directories open an anchored menu
   to choose **Promote & archive** or **Discard to deadbeef** explicitly.
@@ -75,7 +80,8 @@ You can also change these global defaults without restarting.
 ## Limitations
 
 - Reply link matching parses only Markdown links; unlinked plain-text paths and paths in code spans are ignored.
-- Workspace records and previews are limited to the registered local workspace directory.
+- Full record previews are limited to the registered local workspace
+  or local root session directory (no agent resolution).
 - The Host prompt section leaves `interpolate: false` and expands only `{{dir}}` and `{{lifecycle}}`,
   so custom `{{...}}` braces in user text stay literal and never fail prompt assembly.
 
