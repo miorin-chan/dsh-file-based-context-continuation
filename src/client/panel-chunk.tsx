@@ -52,6 +52,7 @@ import {
   extractContextTargets,
   matchContextTargets,
 } from '@miorin/file-based-context-continuation/core'
+import { exceedsActiveThreshold } from '../lib/dsh.js'
 import { recordsKey, type WorkspaceConfigClient } from './workspace-menu.js'
 import type { createRecordsReading, Reading } from './reading.js'
 import {
@@ -70,7 +71,6 @@ import type { FbccToastStore } from './toast.js'
 const RECORD_NAME_RE = /^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*$/
 const MENTION_TOKEN_RE = /(?:^|[\s([{"'])@(?:"([^"\n]+)"|([^\s,.;:!?)\]}"']+))/g
 const PAGE_SIZE = 80
-const NOOP_SUBSCRIBE = () => () => {}
 
 type TabScope = Reading['scope']
 type ArchiveMode = 'default' | 'establish' | 'forcePlaceholder'
@@ -919,7 +919,8 @@ interface RecordsProps {
   toast: FbccToastStore
   rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, effective: unknown): void
   getSessionContextDir?: (sessionId: SessionId) => string
-  subscribeConfig?: (listener: () => void) => () => void
+  getActiveWarningThreshold: () => number
+  subscribeConfig: (listener: () => void) => () => void
   signal: AbortSignal
   doFetch: TransportFetch
   continueFromContext: ReturnType<typeof createContinueFromContextAction>
@@ -1842,9 +1843,8 @@ function SessionRecords(props: RecordsProps) {
   const archived = useWorkspaces(state => state.archivedSessionIds.includes(sessionId))
   const canArchive = useAccess('workspace/archiveSession') && !archived
   const cwd = useSessions(list => sessionWorkingDirectory(list, sessionId))
-  const subscribeConfig = props.subscribeConfig ?? props.config.subscribe ?? NOOP_SUBSCRIBE
   const sessionContextDir = useSyncExternalStore(
-    subscribeConfig,
+    props.subscribeConfig,
     () => props.view.workspace
       ? (props.config.get(props.view.workspace.workspaceId)?.contextDir ?? DEFAULT_CONTEXT_DIR)
       : (props.getSessionContextDir?.(sessionId) ?? DEFAULT_CONTEXT_DIR),
@@ -1908,6 +1908,8 @@ function RecordsList({
   insertIntoSession,
   candidates,
   canCreate,
+  getActiveWarningThreshold,
+  subscribeConfig,
   rememberSessionConfig,
 }: RecordsProps & { target: Target; canCreate: boolean }) {
   const { scopeId, viewJump, activityAt, refresh: request, requestRefresh: refresh } = view
@@ -2223,6 +2225,7 @@ function RecordsList({
   }
 
   const activeCount = listing?.counts.active ?? listing?.active?.length ?? 0
+  const threshold = useSyncExternalStore(subscribeConfig, getActiveWarningThreshold)
   const archivedCount = listing
     ? listing.counts.archivedFormal + (includeDeadbeef ? listing.counts.archivedDeadbeef : 0)
     : 0
@@ -2348,6 +2351,17 @@ function RecordsList({
               onChange={value => update({ includeDeadbeef: value })}
               label={t('sidebarIncludeDeadbeef')}
             />
+          )}
+
+          {exceedsActiveThreshold(activeCount, threshold) && (
+            <div className="dsh-fbcc-notice" data-tone="warning" data-dsh-fbcc-active-warning="" role="status">
+              <div className="dsh-fbcc-notice-head">
+                <span className="dsh-fbcc-notice-icon" aria-hidden="true">
+                  <IconWarningOutlineRegular size={14} />
+                </span>
+                <span className="dsh-fbcc-notice-text">{t('activeWarning', { n: activeCount, threshold })}</span>
+              </div>
+            </div>
           )}
 
           {extWarning !== null && (

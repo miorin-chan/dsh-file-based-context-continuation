@@ -1,8 +1,7 @@
 /**
  * Host half of `@miorin/dsh-file-based-context-continuation`.
  *
- * Declares three live volatile configuration fields (`placeholderByDefault`,
- * typed `prompt` and `opening` unions), disables DSH's
+ * Declares live volatile configuration fields, disables DSH's
  * auto-generated settings page in favor of the custom `KnobsPanel` in
  * `client.js`, registers one system-prompt section for root conversations
  * (skipped for subagents), exposes the root-agent `context_records` lifecycle
@@ -26,6 +25,7 @@ import {
 } from '@miorin/file-based-context-continuation/core'
 import { createContextContinuationService } from '@miorin/file-based-context-continuation/node'
 import {
+  DEFAULT_ACTIVE_WARNING_THRESHOLD,
   ENTRY_ID,
   PROMPT_RETIREMENT,
   PROMPT_SECTION_NAME,
@@ -42,6 +42,7 @@ export const inject = ['systemPrompt']
 
 /** Live config fields exposed through DSH settings and `cordis.patch.yml`. */
 export interface HostConfig {
+  readonly activeWarningThreshold?: Volatile<number> | number
   readonly placeholderByDefault?: Volatile<boolean> | boolean
   readonly prompt?: Volatile<TemplateConfig> | TemplateConfig
   readonly opening?: Volatile<TemplateConfig> | TemplateConfig
@@ -54,6 +55,7 @@ const TemplateConfigSchema = z.union([
 ])
 
 export const Config = z.object({
+  activeWarningThreshold: z.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1).default(DEFAULT_ACTIVE_WARNING_THRESHOLD).volatile(),
   placeholderByDefault: z.boolean().default(DEFAULT_CONFIG.placeholderByDefault).volatile(),
   prompt: TemplateConfigSchema.default(DEFAULT_CONFIG.prompt).volatile(),
   opening: TemplateConfigSchema.default(DEFAULT_CONFIG.opening).volatile(),
@@ -117,6 +119,7 @@ export function apply(ctx: Context, config?: HostConfig): void {
 
   ctx.inject(['tools'], (scope) => {
     const tool = createContextRecordsTool({
+      getActiveWarningThreshold: () => readVolatile(config?.activeWarningThreshold, DEFAULT_ACTIVE_WARNING_THRESHOLD),
       getPlaceholderByDefault: currentPlaceholderByDefault,
       getWorkingDirectory: () => scope.get('workingDirectory'),
       getSandboxPolicy: () => scope.get('sandboxPolicy'),

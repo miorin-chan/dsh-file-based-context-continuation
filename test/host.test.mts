@@ -172,6 +172,46 @@ test('Host Config omits contextDir, enforces typed TemplateConfig unions, skips 
   assert.equal(host.sections.length, 0)
 })
 
+test('active record warning uses the live global threshold and whole directory, including placeholders', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'fbcc-warning-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const threshold = makeVolatile(40)
+  const host = createMockHost({ sessionCwd: root })
+  t.after(() => host.dispose())
+  apply(host.ctx, { activeWarningThreshold: threshold.volatile })
+  const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
+  async function run(args: Record<string, unknown>) {
+    const result = await tool.execute(args, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(result.ok, true, String(result.message))
+    assert.deepEqual(validateJsonSchemaValue(tool.output!.schema, result), [])
+    return tool.output!.render!({}, result).map(block => block.type === 'text' ? block.text : '').join('')
+  }
+  for (let i = 1; i <= 40; i++) {
+    const dir = join(root, `tasks/2026-12-01-demo-${i}`)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'README.md'), `# Demo ${i}\n`)
+  }
+  assert.doesNotMatch(await run({ action: 'list', limit: 1 }), /Warning/)
+  const create = { action: 'create', slug: 'extra', placeholder: true }
+  assert.doesNotMatch(await run({ ...create, dryRun: true }), /Warning/)
+  assert.match(await run(create), /Warning.*41.*40/)
+  assert.match(await run({ action: 'search', query: 'no-such-task' }), /Warning.*41.*40/)
+  await run({ action: 'archive', task: 'demo-1' })
+  assert.doesNotMatch(await run({ action: 'list' }), /Warning/)
+  assert.match(await run({ action: 'restore', task: 'demo-1' }), /Warning.*41.*40/)
+  threshold.set(0)
+  assert.doesNotMatch(await run({ action: 'list', limit: 1 }), /Warning/)
+  threshold.set(30)
+  assert.match(await run({ action: 'list', limit: 1 }), /Warning.*41.*30/)
+})
+
+test('global warning threshold accepts zero and rejects negative and fractional counts', () => {
+  assert.equal(Config({}).activeWarningThreshold.get(), 40)
+  assert.equal(Config({ activeWarningThreshold: 0 }).activeWarningThreshold.get(), 0)
+  assert.throws(() => Config({ activeWarningThreshold: -1 }), /number >= 0/)
+  assert.throws(() => Config({ activeWarningThreshold: 1.5 }), /multiple of 1/)
+})
+
 test('context_records tool wires subagent/remote guards, live placeholderByDefault, output hints, and sandbox approvals', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-host-ws-'))
   try {

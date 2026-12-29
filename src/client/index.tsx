@@ -7,8 +7,7 @@
  *    the configured context folder. Clicking creates a fresh session prefilled
  *    with those native `@file` / `@folder/` references and the configured (or
  *    localized default) opening prompt.
- * 2. `plugins.bundle.config` settings panel for global `placeholderByDefault`,
- *    `prompt`, and `opening` defaults.
+ * 2. `plugins.bundle.config` settings panel for global defaults and the active record warning.
  * 3. Context records in the global workbench and the current Session sidebar.
  * 4. Sidebar Workspace right-click submenu and `shell.overlay` native Modal
  *    for per-workspace relative `contextDir` and `archiveRootDir` paths.
@@ -39,12 +38,12 @@ import {
   DEFAULT_CONTEXT_DIR,
   extractAssistantMarkdown,
   extractContextTargets,
-  type ContextContinuationConfig,
   type MatchedContextTarget,
 } from '@miorin/file-based-context-continuation/core'
 import { registerAtelier, workspaceScopeId } from '@miorin/dsh-atelier'
 import { createSnapshotCache } from '@miorin/dsh-atelier/cache'
 import {
+  DEFAULT_ACTIVE_WARNING_THRESHOLD, type PluginConfig,
   ENTRY_ID, PACKAGE_NAME, SIDEBAR_TAB_KIND, SIDEBAR_TAB_ID, SIDEBAR_GUIDE_ID, SIDEBAR_GUIDE_ORDER, SIDEBAR_SHORTCUT_ID,
 } from '../lib/dsh.js'
 import { createRecordsReading } from './reading.js'
@@ -83,7 +82,7 @@ const SIDEBAR_SHORTCUT_DEFAULTS: ShortcutCommand['defaults'] = Object.freeze({
   'web:windows': SIDEBAR_SHORTCUT_BINDING,
 })
 
-function placeholderFromForm(form: ConfigForm<ContextContinuationConfig> | undefined): boolean {
+function placeholderFromForm(form: ConfigForm<PluginConfig> | undefined): boolean {
   if (form === undefined) return DEFAULT_CONFIG.placeholderByDefault
   return form.getSnapshot().value?.placeholderByDefault === true
 }
@@ -333,7 +332,7 @@ export function apply(ctx: Context): void {
     loadFailedText: () => ctx.locale.bind(namespace)('workspaceMenuUnavailable'),
   })
 
-  let configForm: ConfigForm<ContextContinuationConfig> | undefined
+  let configForm: ConfigForm<PluginConfig> | undefined
   // Reply matching depends only on the record directory. The Host resolves the opening text on click.
   const sessionConfigCache = new Map<string, { cwd: string | undefined; contextDir: string }>()
   const sessionConfigInflight = new Map<string, string | undefined>()
@@ -375,6 +374,11 @@ export function apply(ctx: Context): void {
   }
 
   const configStore = {
+    activeWarningThreshold(): number {
+      const snapshot = configForm?.getSnapshot()
+      if (snapshot?.status !== 'ready') return 0
+      return snapshot.value?.activeWarningThreshold ?? DEFAULT_ACTIVE_WARNING_THRESHOLD
+    },
     subscribe(listener: () => void): (() => void) {
       configListeners.add(listener)
       return () => { configListeners.delete(listener) }
@@ -426,6 +430,7 @@ export function apply(ctx: Context): void {
       cache={cache} reading={reading} config={workspaceConfigClient} toast={toastStore}
       continueFromContext={continueFromContext} insertIntoSession={insertIntoSession}
       getSessionContextDir={id => configStore.contextDir(undefined, id)}
+      getActiveWarningThreshold={configStore.activeWarningThreshold}
       subscribeConfig={configStore.subscribe}
       rememberSessionConfig={rememberSessionConfig}
       candidates={address => ctx.get('sidebarRightTabs')?.candidates(address) ?? []} />,
@@ -461,9 +466,17 @@ export function apply(ctx: Context): void {
   })
 
   ctx.inject(['slots', 'locale', 'configForms'], (scope) => {
-    const form = scope.configForms.get<ContextContinuationConfig>(ENTRY_ID)
-    configForm = form
-    scope.effect(() => () => { if (configForm === form) configForm = undefined }, `${ENTRY_ID}: config form`)
+    const form = scope.configForms.get<PluginConfig>(ENTRY_ID)
+    scope.effect(() => {
+      configForm = form
+      const unsubscribe = form.subscribe(notifyConfig)
+      notifyConfig()
+      return () => {
+        unsubscribe()
+        if (configForm === form) configForm = undefined
+        notifyConfig()
+      }
+    }, `${ENTRY_ID}: config form`)
 
     scope.effect(() => scope.slots.inject(CONFIG_SLOT, () => scope.slots.register({
       name: CONFIG_SLOT,

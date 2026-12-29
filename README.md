@@ -67,6 +67,7 @@ You can also change these global defaults without restarting.
 | Setting | Default | Notes |
 | --- | --- | --- |
 | Start new records as placeholders | Off (`false`) | Opt-in `.deadbeef` workflow. When enabled, `context_records` `create` writes `.deadbeef` by default and the built-in prompt switches to placeholder/promotion guidance. |
+| Active record warning threshold | `40` | Each context folder counts active records, including placeholders. Above this number both record views show a warning. `context_records` also warns on list, search, and successful creation or restoration. Set `0` to disable. |
 | Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. While placeholder mode is on, non-empty custom templates without `{{lifecycle}}` or `.deadbeef` append the placeholder rules automatically. Leave blank to pause prompt injection while keeping the reply action and Context records view. |
 | New chat opening | Active UI language default | Prefilled after `@file` / `@folder/` chips and supports `{{dir}}`. Leave blank to prefill path references only; reset to track the interface language again. |
 

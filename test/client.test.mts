@@ -8,7 +8,8 @@ import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/cli
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { bindingIssue, normalizeBinding, type ShortcutPlatform, type ShortcutRuntime } from '@deepseek-ai/dsh-client-shortcuts/protocol'
-import { DEFAULT_CONFIG, DEFAULT_OPENINGS, type ContextContinuationConfig } from '@miorin/file-based-context-continuation/core'
+import { DEFAULT_CONFIG, DEFAULT_OPENINGS } from '@miorin/file-based-context-continuation/core'
+import type { PluginConfig } from '../src/lib/dsh.ts'
 import {
   createTestConfigForm,
   createTestContext,
@@ -195,7 +196,7 @@ function loadClientModule(fetchImpl: typeof fetch = fetch) {
 }
 
 function createFakeForm() {
-  const form = createTestConfigForm<ContextContinuationConfig>({ ...DEFAULT_CONFIG }, {
+  const form = createTestConfigForm<PluginConfig>({ ...DEFAULT_CONFIG }, {
     base: { ...DEFAULT_CONFIG },
   })
   const calls: { kind: 'set' | 'unset'; field: string; value?: unknown }[] = []
@@ -209,12 +210,12 @@ function createFakeForm() {
     calls.push({ kind: 'unset', field: String(field) })
     return origUnset(field)
   }
-  return { form: form as unknown as ConfigForm<ContextContinuationConfig>, calls }
+  return { form: form as unknown as ConfigForm<PluginConfig>, calls }
 }
 
 function createMockClient(opts: {
   locale?: string
-  form?: ConfigForm<ContextContinuationConfig>
+  form?: ConfigForm<PluginConfig>
   createErrorOnce?: Error
   subagentAddr?: unknown
   remoteHost?: unknown
@@ -453,7 +454,18 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     assert.ok(!container.querySelector('[data-dsh-fbcc-settings]'))
     await renderView('page')
 
-    assert.ok(!container.querySelector('input'))
+    const threshold = container.querySelector<HTMLInputElement>('input[inputmode="numeric"]')!
+    assert.equal(threshold.value, '40')
+    await act(async () => { threshold.focus(); setFieldValue(threshold, '1.5') })
+    await act(async () => { threshold.blur() })
+    assert.equal(threshold.getAttribute('aria-invalid'), 'true')
+    assert.equal(fakeForm.calls.length, 0)
+    await act(async () => { threshold.focus(); setFieldValue(threshold, '0') })
+    await act(async () => { threshold.blur() })
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'activeWarningThreshold', value: 0 })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-threshold] button')!.click() })
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'activeWarningThreshold' })
+    assert.equal(threshold.value, '40')
     const placeholderSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-placeholder-switch] button[role="switch"]')!
     const promptTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-prompt-input]')!
     const openingTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-opening-input]')!
@@ -932,9 +944,10 @@ test('context records view loads active first with tab counts, uses toast undo a
   }
 
   try {
+    const { form } = createFakeForm()
     const client = createMockClient({
       locale: 'zh',
-      form: createFakeForm().form,
+      form,
       withContextMenus: true,
       withSidebarRight: true,
       withShortcuts: true,
@@ -1035,6 +1048,11 @@ test('context records view loads active first with tab counts, uses toast undo a
     assert.ok(typeof boundCommands.refresh === 'function')
     assert.ok([...container.querySelectorAll('[role="tab"]')].some(el => el.textContent === '进行中 (3)'))
     assert.ok([...container.querySelectorAll('[role="tab"]')].some(el => el.textContent === '已归档 (1)'))
+    const warning = () => container.querySelector('[data-dsh-fbcc-active-warning]')
+    assert.ok(!warning())
+    await act(async () => { await form.set('activeWarningThreshold', 2) })
+    assert.match(warning()?.textContent ?? '', /3.*2/)
+    assert.equal(routeCalls.filter(c => c.action === 'list').length, 1)
 
     const activeRows = [...container.querySelectorAll('[data-dsh-fbcc-record]')].map(el => el.getAttribute('data-dsh-fbcc-record'))
     assert.deepEqual(activeRows, ['2026-12-20-clean', '2026-12-23-light-stub', '2026-12-22-heavy-stub'])
@@ -1106,6 +1124,7 @@ test('context records view loads active first with tab counts, uses toast undo a
     await new Promise(r => setTimeout(r, 25))
     assert.ok(toastEl.querySelector('[data-mock-toast]')?.textContent?.includes('已归档 2026-12-20-clean'))
     assert.ok(toastEl.querySelector('[data-mock-toast-action]')?.textContent === '撤销')
+    assert.ok(!warning())
     const refLink = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-ref-link]')!
     assert.ok(refLink && refLink.textContent === 'docs/INDEX.md:3')
     await act(async () => { refLink.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
@@ -1117,6 +1136,9 @@ test('context records view loads active first with tab counts, uses toast undo a
     })
     await new Promise(r => setTimeout(r, 25))
     assert.ok(routeCalls.some(c => c.action === 'restore' && c.task === 'archive/notes/2026/2026-12-20-clean'))
+    assert.ok(warning())
+    await act(async () => { await form.set('activeWarningThreshold', 0) })
+    assert.ok(!warning())
     assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]'))
 
     // Heavy placeholder with scratch=2 opens anchored Archive menu instead of inline card expansion.
@@ -1211,7 +1233,8 @@ test('workspace records preview markdown and companion files in master-detail pa
   const container = document.getElementById('root')!
   const toastEl = document.createElement('div')
   document.body.appendChild(toastEl)
-  const client = createMockClient({ locale: 'zh', form: createFakeForm().form, withContextMenus: true })
+  const form = createTestConfigForm<PluginConfig>()
+  const client = createMockClient({ locale: 'zh', form: form as unknown as ConfigForm<PluginConfig>, withContextMenus: true })
   const workspaceId = 'ws-empty'
   client.workspacesState.items.push({ workspaceId, title: 'Empty', path: '/empty', sessionIds: [] })
   client.sessionsListState.byId = {}
@@ -1229,7 +1252,7 @@ test('workspace records preview markdown and companion files in master-detail pa
       ok: true,
       effective,
       rootDir,
-      counts: { active: 1, archivedFormal: 0, archivedDeadbeef: 0 },
+      counts: { active: 41, archivedFormal: 0, archivedDeadbeef: 0 },
       records: [{
         name: '2026-12-28-example', title: 'Example', state: 'active', taskDir: task, readmePath: `${task}/README.md`,
         files: ['README.md', 'plan.md'], hasPlaceholder: false, scratchEntries: 0,
@@ -1271,6 +1294,12 @@ test('workspace records preview markdown and companion files in master-detail pa
     await render(false)
     await new Promise(r => setTimeout(r, 20))
     assert.deepEqual(calls.find(c => c.action === 'list'), { action: 'list', workspaceId, scope: 'active' })
+    const warning = () => container.querySelector('[data-dsh-fbcc-active-warning]')
+    assert.ok(!warning(), 'do not warn while waiting for the global setting')
+    await act(async () => form.publish({ status: 'ready', value: { ...DEFAULT_CONFIG, activeWarningThreshold: 0 } }))
+    assert.ok(!warning())
+    await act(async () => { await form.unset('activeWarningThreshold') })
+    assert.match(warning()?.textContent ?? '', /41.*40/)
     const continueBtn = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-action="continue"]')!
     assert.ok(continueBtn.disabled)
 

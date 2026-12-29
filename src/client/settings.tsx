@@ -10,6 +10,8 @@ import {
   IconListPenOutlineMedium,
   IconNewChatOutlineMedium,
   IconRefreshOutlineRegular,
+  IconWarningOutlineRegular,
+  Input,
   StateDot,
   Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -18,6 +20,7 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkbenchPreference } from '@miorin/dsh-atelier'
 import {
+  KNOBS_INPUT_GROUP_CLASS,
   KNOBS_PREVIEW_CLASS,
   KnobRow,
   KnobTextarea,
@@ -26,6 +29,7 @@ import {
   knobsFeedbackKey,
   knobsFeedbackTone,
   useKnobField,
+  useKnobNumberDraft,
   useKnobSave,
   useKnobTextDraft,
 } from '@miorin/dsh-plugin-knobs-ui'
@@ -33,14 +37,13 @@ import {
   DEFAULT_CONFIG,
   builtinPromptTemplate,
   normalizeTemplateConfig,
-  type ContextContinuationConfig,
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
-import { ENTRY_ID, PACKAGE_NAME } from '../lib/dsh.js'
+import { DEFAULT_ACTIVE_WARNING_THRESHOLD, ENTRY_ID, PACKAGE_NAME, type PluginConfig } from '../lib/dsh.js'
 import { ContextIcon } from './icon.js'
 
 export interface SettingsInjected {
-  readonly form: ConfigForm<ContextContinuationConfig>
+  readonly form: ConfigForm<PluginConfig>
   readonly preference: WorkbenchPreference
 }
 
@@ -184,6 +187,26 @@ function SettingsFormBody({ form, preference, t }: SettingsInjected & Pick<Setti
   })
 
   const placeholderFeedback = placeholderField.rowFeedback(t, `${placeholderDescId}-status`)
+  const thresholdId = useId()
+  const threshold = useKnobField<number>({
+    value: value?.activeWarningThreshold ?? DEFAULT_ACTIVE_WARNING_THRESHOLD,
+    status,
+    writable,
+    save: next => next === DEFAULT_ACTIVE_WARNING_THRESHOLD
+      ? form.unset('activeWarningThreshold')
+      : form.set('activeWarningThreshold', next),
+  })
+  const draft = useKnobNumberDraft({
+    value: threshold.value,
+    defaultValue: DEFAULT_ACTIVE_WARNING_THRESHOLD,
+    canEdit: !threshold.disabled,
+    parse: raw => /^\d+$/.test(raw.trim()) && Number.isSafeInteger(Number(raw)) ? Number(raw) : undefined,
+    onCommitValue: next => { void threshold.commit(next) },
+  })
+  const feedbackId = `${thresholdId}-status`
+  const feedback = draft.invalid
+    ? { id: feedbackId, text: t('thresholdInvalid'), tone: 'alert' as const }
+    : threshold.rowFeedback(t, feedbackId)
 
   return (
     <KnobsPanel
@@ -223,6 +246,38 @@ function SettingsFormBody({ form, preference, t }: SettingsInjected & Pick<Setti
               void placeholderField.commit(next)
             }}
           />
+        )}
+      />
+
+      <KnobRow
+        data-dsh-fbcc-threshold=""
+        aria-busy={threshold.busy || undefined}
+        icon={<IconWarningOutlineRegular size={16} />}
+        title={t('thresholdLabel')}
+        titleFor={thresholdId}
+        description={t('thresholdDesc')}
+        descriptionId={`${thresholdId}-help`}
+        feedback={feedback}
+        indicator={threshold.busy ? <StateDot state="ongoing" size={12} /> : undefined}
+        control={(
+          <div className={KNOBS_INPUT_GROUP_CLASS}>
+            <Input
+              {...draft.fieldProps}
+              id={thresholdId}
+              inputMode="numeric"
+              style={{ width: 78 }}
+              disabled={threshold.disabled}
+              aria-invalid={draft.invalid || undefined}
+              aria-describedby={`${thresholdId}-help${feedback ? ` ${feedbackId}` : ''}`}
+            />
+            <Button
+              {...knobResetButtonProps(t('reset'), t('thresholdLabel'))}
+              icon={<IconRefreshOutlineRegular />}
+              disabled={threshold.disabled || !draft.canReset}
+              onPointerDown={draft.preventBlurOnPointerDown}
+              onClick={draft.resetToDefault}
+            />
+          </div>
         )}
       />
 

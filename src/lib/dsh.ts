@@ -6,6 +6,18 @@
  * Markdown link extraction live in `@miorin/file-based-context-continuation/core`.
  */
 
+import type { ContextContinuationConfig } from '@miorin/file-based-context-continuation/core'
+
+export interface PluginConfig extends ContextContinuationConfig {
+  readonly activeWarningThreshold?: number
+}
+
+export const DEFAULT_ACTIVE_WARNING_THRESHOLD = 40
+
+export function exceedsActiveThreshold(active: number, threshold: number): boolean {
+  return threshold > 0 && active > threshold
+}
+
 /** Bundle row id and locale namespace. */
 export const ENTRY_ID = 'dsh-file-based-context-continuation'
 
