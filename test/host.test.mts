@@ -7,7 +7,7 @@ import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import { assertSupportedJsonSchema, validateJsonSchemaValue, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { resolvePromptText, type TemplateConfig } from '@miorin/file-based-context-continuation/core'
-import { formatContextResult, type ContextRecordsExecutionResult } from '@miorin/file-based-context-continuation/node'
+import { createContextContinuationService, formatContextResult, type ContextRecordsExecutionResult } from '@miorin/file-based-context-continuation/node'
 import { apply, Config, inject, name } from '../index.js'
 import { PROMPT_RETIREMENT, PROMPT_SECTION_NAME, RECORDS_API_PATH, TOOL_NAME } from '../lib/dsh.js'
 
@@ -187,10 +187,9 @@ test('active record warning uses the live global threshold and whole directory, 
     assert.deepEqual(validateJsonSchemaValue(tool.output!.schema, result), [])
     return tool.output!.render!({}, result).map(block => block.type === 'text' ? block.text : '').join('')
   }
+  const records = createContextContinuationService({ rootDir: root })
   for (let i = 1; i <= 40; i++) {
-    const dir = join(root, `tasks/2026-12-01-demo-${i}`)
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, 'README.md'), `# Demo ${i}\n`)
+    await records.executeRecords({ action: 'create', slug: `demo-${i}`, date: '2026-12-01' })
   }
   assert.doesNotMatch(await run({ action: 'list', limit: 1 }), /Warning/)
   const create = { action: 'create', slug: 'extra', placeholder: true }
@@ -352,8 +351,8 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
   try {
     mkdirSync(join(root, '.dsh'), { recursive: true })
     writeFileSync(join(root, '.dsh', 'context-continuation.json'), JSON.stringify({ contextDir: 'records' }), 'utf8')
-    mkdirSync(join(root, 'records', '2026-12-24-demo'), { recursive: true })
-    writeFileSync(join(root, 'records', '2026-12-24-demo', 'README.md'), '# Demo Record\n', 'utf8')
+    const records = createContextContinuationService({ rootDir: root })
+    await records.executeRecords({ action: 'create', slug: 'demo', date: '2026-12-24', title: 'Demo Record' })
 
     const host = createMockHost({ sessionCwd: root })
     apply(host.ctx, {})
@@ -388,9 +387,8 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
 
     // UI route stays unbounded (>20 records returned in one list response).
     for (let i = 1; i <= 22; i += 1) {
-      const rec = `records/2026-11-${String(i).padStart(2, '0')}-bulk-${i}`
-      mkdirSync(join(root, rec), { recursive: true })
-      writeFileSync(join(root, rec, 'README.md'), `# Bulk ${i}\n`, 'utf8')
+      const date = `2026-11-${String(i).padStart(2, '0')}`
+      await records.executeRecords({ action: 'create', slug: `bulk-${i}`, date })
     }
     const bulkRouteList = await post(route, { action: 'list', sessionId: 'session-1', scope: 'active' })
     assert.equal(bulkRouteList.status, 200)
@@ -495,8 +493,8 @@ test('workspace records use the selected environment without resolving an agent,
   t.after(host.dispose)
   const run = (action: string, args = {}) => post(host.routes[0]!, { workspaceId: 'selected', action, ...args })
   const task = 'notes/2026-12-28-demo'
-  mkdirSync(join(root, task), { recursive: true })
-  writeFileSync(join(root, task, 'README.md'), '# Demo')
+  const records = createContextContinuationService({ rootDir: root, contextDir: 'notes' })
+  await records.executeRecords({ action: 'create', slug: 'demo', date: '2026-12-28', body: '# Demo' })
   const changed = await run('workspace-config-set', { patch: { contextDir: 'notes', archiveRootDir: 'past' } })
   assert.equal(changed.json.rootDir, realpathSync(root))
   const config = await run('workspace-config-get')
@@ -608,9 +606,8 @@ test('workspace previews read bounded UTF-8 only from regular record READMEs, in
 test('read-only route fast-paths sessions.get + workingDirectory.get, returns counts, and supports establish', async t => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-fastpath-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  mkdirSync(join(root, 'tasks', '2026-12-29-stub'), { recursive: true })
-  writeFileSync(join(root, 'tasks', '2026-12-29-stub', 'README.md'), '# Stub\n- Status: placeholder\n', 'utf8')
-  writeFileSync(join(root, 'tasks', '2026-12-29-stub', '.deadbeef'), '', 'utf8')
+  const records = createContextContinuationService({ rootDir: root })
+  await records.executeRecords({ action: 'create', slug: 'stub', date: '2026-12-29', title: 'Stub', placeholder: true })
 
   let resolveCalls = 0
   let ensureCalls = 0
@@ -652,14 +649,14 @@ test('read-only route fast-paths sessions.get + workingDirectory.get, returns co
 
   const previewed = await post(route, { action: 'preview', sessionId: 'session-fast', task: 'tasks/2026-12-29-stub' })
   assert.equal(previewed.status, 200)
-  assert.equal(previewed.json.text, '# Stub\n- Status: placeholder\n')
+  assert.equal(previewed.json.text, '# Stub\n')
   assert.equal(resolveCalls, 0)
   assert.equal(ensureCalls, 0)
 
   const established = await post(route, { action: 'establish', sessionId: 'session-fast', task: 'tasks/2026-12-29-stub' })
   assert.equal(established.status, 200)
   assert.equal(established.json.hadPlaceholder, true)
-  assert.equal(existsSync(join(root, 'tasks', '2026-12-29-stub', '.deadbeef')), false)
+  assert.equal(established.json.metadataPath, 'tasks/2026-12-29-stub/.fbcc.json')
   assert.equal(resolveCalls, 0)
 
   const handoff = await post(route, { action: 'handoff', sessionId: 'session-fast', task: '2026-12-29-stub' })

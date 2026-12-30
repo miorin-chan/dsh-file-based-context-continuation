@@ -508,9 +508,9 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'opening' })
 
     await act(async () => { placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
-    await act(async () => { promptTextarea.focus(); setFieldValue(promptTextarea, 'Custom {{dir}}/.deadbeef') })
+    await act(async () => { promptTextarea.focus(); setFieldValue(promptTextarea, 'Custom {{dir}}/') })
     await act(async () => { promptTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })) })
-    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'prompt', value: { mode: 'custom', template: 'Custom {{dir}}/.deadbeef' } })
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'prompt', value: { mode: 'custom', template: 'Custom {{dir}}/' } })
     assert.ok(container.textContent?.includes('会自动追加草稿操作说明'))
     await act(async () => { setFieldValue(promptTextarea, 'Custom {{lifecycle}}') })
     assert.ok(!container.textContent?.includes('会自动追加草稿操作说明'))
