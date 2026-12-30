@@ -105,7 +105,7 @@ function parseOperation(target: Target, args: Record<string, unknown>): Operatio
   return invalid('Unsupported action, arguments or target for context records.')
 }
 
-function resolveWorkspaceRoot(scope: Context, id: WorkspaceId): string | Response {
+function resolveWorkspaceRoot(scope: Pick<Context, 'get'>, id: WorkspaceId): string | Response {
   const registry = scope.get('workspaceRegistry')
   if (!registry) return failure(409, 'unavailable', 'Workspace registry is unavailable.')
   const workspace = registry.get(id)
@@ -119,7 +119,7 @@ function resolveWorkspaceRoot(scope: Context, id: WorkspaceId): string | Respons
 }
 
 async function resolveSessionRoot(
-  scope: Context,
+  scope: Pick<Context, 'get'>,
   id: SessionId,
   signal: AbortSignal,
   requireEnsure: boolean,
@@ -194,7 +194,7 @@ async function execute(
 }
 
 /** Register the owner-authenticated `RECORDS_API_PATH` fetch route on a `connection` scope. */
-export function registerContextRecordsRoute(scope: Context, options: ContextRecordsRouteOptions): void {
+export function registerContextRecordsRoute(scope: Pick<Context, 'connection' | 'effect' | 'get'>, options: ContextRecordsRouteOptions): void {
   registerFetchRoute(scope, {
     path: RECORDS_API_PATH,
     methods: ['POST'],

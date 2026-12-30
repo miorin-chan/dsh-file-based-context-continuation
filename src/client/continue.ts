@@ -6,7 +6,7 @@
  * session, and optionally archives the source session on Alt/Option-click.
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import type { PluginContext } from './index.js'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -117,7 +117,7 @@ export function shouldArchiveOnClick(
 }
 
 export function createContinueFromContextAction(
-  ctx: Context,
+  ctx: PluginContext,
   signal: AbortSignal,
   fetchImpl?: TransportFetch,
 ) {
@@ -242,7 +242,7 @@ export interface InsertIntoSessionAction {
 }
 
 /** Insert validated context references directly into an active session's draft without creating a new session. */
-export function createInsertIntoSessionAction(ctx: Context, signal: AbortSignal): InsertIntoSessionAction {
+export function createInsertIntoSessionAction(ctx: PluginContext, signal: AbortSignal): InsertIntoSessionAction {
   return {
     canInsert(sessionId) {
       if (signal.aborted) return false
@@ -275,7 +275,7 @@ export function createInsertIntoSessionAction(ctx: Context, signal: AbortSignal)
   }
 }
 
-function sessionLocation(ctx: Context, sessionId: SessionId): { workspaceId: WorkspaceId } | { cwd?: string } {
+function sessionLocation(ctx: PluginContext, sessionId: SessionId): { workspaceId: WorkspaceId } | { cwd?: string } {
   const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
   if (workspace !== undefined) return { workspaceId: workspace.workspaceId }
   return { cwd: sessionWorkingDirectory(ctx.sessions.list.getSnapshot(), sessionId) }

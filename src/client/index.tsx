@@ -305,10 +305,12 @@ function ContextContinueAction(props: ActionProps): ReactNode {
 }
 
 /** Required services for the browser half. */
-export const inject = ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace', 'conversation']
+export const inject = ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace', 'conversation'] satisfies (keyof Context)[]
+export type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'get' | 'inject'>
 
 /** Register translations, styles, reply action button, and detail-page settings panel. */
-export function apply(ctx: Context): void {
+export function apply(owner: Context): void {
+  const ctx: PluginContext = owner
   ctx.effect(() => ctx.locale.register(namespace, labels), `${ENTRY_ID}: locale`)
 
   ctx.effect(() => {
@@ -396,7 +398,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => () => { cache.dispose(); reading.dispose() }, `${ENTRY_ID}: records`)
   const t = ctx.locale.bind(namespace)
   const title = () => t('sidebarTabTitle')
-  const atelier = registerAtelier(ctx, {
+  const atelier = registerAtelier(owner, {
     panelId: 'dsh-context-records-workbench',
     order: 32,
     storagePrefix: 'fbcc.workbench',
@@ -465,7 +467,7 @@ export function apply(ctx: Context): void {
     },
   })
 
-  ctx.inject(['slots', 'locale', 'configForms'], (scope) => {
+  ctx.inject(['slots', 'locale', 'configForms'], (scope: Pick<Context, 'effect' | 'slots' | 'configForms'>) => {
     const form = scope.configForms.get<PluginConfig>(ENTRY_ID)
     scope.effect(() => {
       configForm = form
@@ -504,7 +506,7 @@ export function apply(ctx: Context): void {
     inject: () => ({ store: toastStore }),
   }, FbccToastOverlay)), `${ENTRY_ID}: toast overlay`)
 
-  ctx.inject(['contextMenus'], (scope) => {
+  ctx.inject(['contextMenus'], (scope: Pick<Context, 'effect' | 'contextMenus'>) => {
     const list = ctx.workspaces.list as { subscribe?: (listener: () => void) => () => void }
     const listWorkspaceIds = () => ctx.workspaces.list.getSnapshot().items.map(item => item.workspaceId)
     registerWorkspaceContextMenu({

@@ -38,7 +38,8 @@ import { createContextRecordsTool, isSubagentScope, isSubagentSession } from './
 export const name = ENTRY_ID
 
 /** Services required by this Host half before `apply` runs. */
-export const inject = ['systemPrompt']
+export const inject = ['systemPrompt'] satisfies (keyof Context)[]
+type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'emit' | 'fiber' | 'get' | 'inject' | 'on'>
 
 /** Live config fields exposed through DSH settings and `cordis.patch.yml`. */
 export interface HostConfig {
@@ -65,7 +66,7 @@ export const Config = z.object({
  * Register the configurable system-prompt section, `context_records` tool, and
  * authenticated records route, updating prompt text whenever volatile settings change.
  */
-export function apply(ctx: Context, config?: HostConfig): void {
+export function apply(ctx: PluginContext, config?: HostConfig): void {
   disableAutoSettingsForm(ctx)
 
   const currentPlaceholderByDefault = (): boolean =>
@@ -117,7 +118,7 @@ export function apply(ctx: Context, config?: HostConfig): void {
     ctx.emit('system-prompt/change')
   }), `${ENTRY_ID}: volatile-update`)
 
-  ctx.inject(['tools'], (scope) => {
+  ctx.inject(['tools'], (scope: Pick<Context, 'effect' | 'get' | 'tools'>) => {
     const tool = createContextRecordsTool({
       getActiveWarningThreshold: () => readVolatile(config?.activeWarningThreshold, DEFAULT_ACTIVE_WARNING_THRESHOLD),
       getPlaceholderByDefault: currentPlaceholderByDefault,
@@ -139,7 +140,7 @@ export function apply(ctx: Context, config?: HostConfig): void {
     scope.effect(() => scope.tools.include(registry), `${ENTRY_ID}: tools`)
   })
 
-  ctx.inject(['connection'], (scope) => {
+  ctx.inject(['connection'], (scope: Pick<Context, 'connection' | 'effect' | 'get'>) => {
     registerContextRecordsRoute(scope, {
       getGlobalConfig: currentGlobalConfig,
       onWorkspaceConfigChanged: () => { ctx.emit('system-prompt/change') },
