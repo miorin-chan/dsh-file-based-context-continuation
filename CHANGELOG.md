@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 — 2026-12-30
+
+- Create records from complete Markdown, confirm before discarding drafts and warn when too many records are active.
+
 ## 0.1.1 — 2026-12-29
 
 - Add unified record summary modal and below-title row actions.
