@@ -6,7 +6,7 @@ import test from 'node:test'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import { assertSupportedJsonSchema, validateJsonSchemaValue, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type { TemplateConfig } from '@miorin/file-based-context-continuation/core'
+import { resolvePromptText, type TemplateConfig } from '@miorin/file-based-context-continuation/core'
 import { formatContextResult, type ContextRecordsExecutionResult } from '@miorin/file-based-context-continuation/node'
 import { apply, Config, inject, name } from '../index.js'
 import { PROMPT_RETIREMENT, PROMPT_SECTION_NAME, RECORDS_API_PATH, TOOL_NAME } from '../lib/dsh.js'
@@ -158,11 +158,12 @@ test('Host Config omits contextDir, enforces typed TemplateConfig unions, skips 
 
   placeholderFlag.set(true)
   host.fire('loader/volatile-update')
-  assert.ok(host.emitted.length === 1 && render({}).includes('tasks/') && render({}).includes('.deadbeef'))
+  assert.equal(host.emitted.length, 1)
+  assert.equal(render({}), resolvePromptText({ contextDir: 'tasks', placeholderByDefault: true }))
 
   prompt.set({ mode: 'custom', template: 'Custom rule for {{dir}}/' })
   host.fire('loader/volatile-update')
-  assert.ok(render({}).includes('Custom rule for tasks/') && render({}).includes('.deadbeef'))
+  assert.equal(render({}), resolvePromptText({ contextDir: 'tasks', placeholderByDefault: true, prompt: prompt.volatile.get() }))
 
   prompt.set({ mode: 'disabled' })
   host.fire('loader/volatile-update')
@@ -240,17 +241,24 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     assert.equal(tool.isConcurrencySafe?.({ action: 'create', slug: 'a' }), false)
 
     const active = await tool.execute({ action: 'create', slug: 'active', date: '2026-12-24' }, makeExec(host.agent)) as Record<string, unknown>
-    assert.ok(active.ok === true && active.placeholderPath === undefined && host.approvalCalls.length === 0)
+    assert.ok(active.ok === true && active.hasPlaceholder === false && host.approvalCalls.length === 0)
     assertOutputValid(active, 'create active')
 
     placeholderFlag.set(true)
-    const stub = await tool.execute({ action: 'create', slug: 'stub', date: '2026-12-24' }, makeExec(host.agent)) as Record<string, unknown>
-    assert.equal(stub.placeholderPath, 'docs/context/2026-12-24-stub/.deadbeef')
+    const body = '  First idea\n\n- Status: tentative\n'
+    const draft = { action: 'create', slug: 'stub', date: '2026-12-24', body }
+    assert.deepEqual(validateJsonSchemaValue(tool.parameters, draft), [])
+    const rejected = await tool.execute({ ...draft, body: 42 }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(rejected.reason, 'invalid-arguments')
+    assert.ok(!existsSync(join(root, 'docs/context/2026-12-24-stub')))
+    const stub = await tool.execute(draft, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(stub.metadataPath, 'docs/context/2026-12-24-stub/.fbcc.json')
+    assert.equal(stub.hasPlaceholder, true)
+    assert.equal(readFileSync(join(root, String(stub.readmePath)), 'utf8'), body)
     assert.ok(!('nextStep' in stub))
     assertOutputValid(stub, 'create stub')
     const stubText = (tool.output?.render?.({}, stub) ?? []).map(b => (b.type === 'text' ? b.text : '')).join('\n')
-    assert.equal(stubText, 'Created docs/context/2026-12-24-stub/README.md [placeholder]')
-    assert.ok(!stubText.includes('Next:'))
+    assert.equal(stubText, formatContextResult(stub as ContextRecordsExecutionResult).text)
 
     // Populate stub with > 31 files and a skipped non-empty dir so list & audit emit truncation fields.
     for (let i = 0; i < 34; i += 1) {
@@ -283,6 +291,7 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
 
     const established = await tool.execute({ action: 'establish', task: 'stub' }, makeExec(host.agent)) as Record<string, unknown>
     assertOutputValid(established, 'establish')
+    assert.equal(established.metadataPath, stub.metadataPath)
 
     mkdirSync(join(root, 'docs/context/2026-12-24-active/scratch'), { recursive: true })
     writeFileSync(join(root, 'docs/context/2026-12-24-active/scratch/tmp.log'), 'x', 'utf8')
@@ -296,7 +305,7 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     assertOutputValid(restoredOk, 'restore')
 
     const override = await tool.execute({ action: 'create', slug: 'override', date: '2026-12-24', placeholder: false }, makeExec(host.agent)) as Record<string, unknown>
-    assert.equal(override.placeholderPath, undefined)
+    assert.equal(override.hasPlaceholder, false)
 
     const roHost = createMockHost({ sessionCwd: root, sandboxMode: 'read-only', approvalOutcome: 'rejected' })
     apply(roHost.ctx, { placeholderByDefault: placeholderFlag.volatile })
@@ -410,8 +419,11 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     const stubCreate = await tool.execute({ action: 'create', slug: 'stub-ui', date: '2026-12-24', placeholder: true }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(stubCreate.ok, true)
     writeFileSync(join(root, 'records', '2026-12-24-stub-ui', 'extra.md'), '# Extra\n', 'utf8')
-    const activeWithFlag = await post(route, { action: 'list', sessionId: 'session-1', scope: 'all', includeDeadbeef: true })
-    assert.equal((activeWithFlag.json.records as { name: string; placeholderEstablished?: boolean }[]).find(r => r.name === '2026-12-24-stub-ui')?.placeholderEstablished, true)
+    const activeDrafts = await post(route, { action: 'list', sessionId: 'session-1', scope: 'all', includeDeadbeef: true })
+    assert.equal((activeDrafts.json.records as { name: string; hasPlaceholder: boolean }[]).find(r => r.name === '2026-12-24-stub-ui')?.hasPlaceholder, true)
+    const blocked = await post(route, { action: 'archive', sessionId: 'session-1', task: '2026-12-24-stub-ui' })
+    assert.equal(blocked.status, 409)
+    assert.equal(blocked.json.reason, 'discard-protected')
     const discardRoute = await post(route, { action: 'archive', sessionId: 'session-1', task: '2026-12-24-stub-ui', forcePlaceholder: true })
     assert.equal(discardRoute.status, 200)
     assert.equal(discardRoute.json.bucket, 'deadbeef')
@@ -681,10 +693,10 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     // Per-session prompt rendering isolates configured vs plain workspaces and skips remote hosts.
     const render = host.sections[0]!.text as (context: AssembleContext) => string
     const promptA = render({ session: { header: { origin: 'user', cwd: wsConfigured } } } as AssembleContext)
-    assert.ok(promptA.includes('ws-records/') && promptA.includes('.deadbeef'))
+    assert.equal(promptA, resolvePromptText({ contextDir: 'ws-records', placeholderByDefault: true }))
     // Mock workingDirectory.host returns undefined; verify plain workspace gets global defaults.
     const promptB = render({ session: { header: { origin: 'user', cwd: wsPlain } } } as AssembleContext)
-    assert.ok(promptB.includes('tasks/') && !promptB.includes('.deadbeef'))
+    assert.equal(promptB, resolvePromptText({ contextDir: 'tasks', placeholderByDefault: false }))
 
     const remoteHost = createMockHost({ sessionCwd: wsConfigured, remoteHost: { id: 'ssh-1', cwd: '/remote' } })
     apply(remoteHost.ctx, {})
@@ -696,9 +708,10 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     const blocked = await tool.execute({ action: 'create', slug: 'no-tpl', date: '2026-12-25' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(blocked.reason, 'missing-template')
     mkdirSync(join(wsConfigured, 'ws-records', '_template'), { recursive: true })
-    writeFileSync(join(wsConfigured, 'ws-records', '_template', 'README.md'), '# {{title}}\n- Status: {{status}}\n', 'utf8')
+    writeFileSync(join(wsConfigured, 'ws-records', '_template', 'README.md'), '# {{title}}\n', 'utf8')
     const created = await tool.execute({ action: 'create', slug: 'stub', date: '2026-12-25' }, makeExec(host.agent)) as Record<string, unknown>
-    assert.equal(created.placeholderPath, 'ws-records/2026-12-25-stub/.deadbeef')
+    assert.equal(created.hasPlaceholder, true)
+    assert.equal(created.metadataPath, 'ws-records/2026-12-25-stub/.fbcc.json')
 
     // Route handoff settles openingText directly (without workspaceOpening); workspace-config-get/set validates strictly and emits system-prompt/change.
     const route = host.routes.find(item => item.path === RECORDS_API_PATH)!

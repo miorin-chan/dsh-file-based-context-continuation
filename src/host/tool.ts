@@ -127,7 +127,6 @@ const RECORD_SUMMARY_SCHEMA: JsonSchemaNode = {
   properties: {
     name: { type: 'string' },
     title: { type: 'string' },
-    status: { type: 'string' },
     state: { type: 'string', enum: ['active', 'archived'] },
     archiveBucket: ARCHIVE_BUCKET_SCHEMA,
     taskDir: { type: 'string' },
@@ -152,7 +151,6 @@ const RECORD_SUMMARY_SCHEMA: JsonSchemaNode = {
       description: 'True when more non-empty subdirectories were skipped beyond omittedDirs.',
     },
     hasPlaceholder: { type: 'boolean' },
-    placeholderEstablished: { type: 'boolean', const: true },
     scratchEntries: { type: 'integer' },
   },
 }
@@ -239,7 +237,7 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
     {
       type: 'object',
       additionalProperties: false,
-      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'readmePath', 'dryRun'],
+      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'readmePath', 'metadataPath', 'hasPlaceholder', 'dryRun'],
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'create' },
@@ -248,14 +246,15 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
         name: { type: 'string' },
         taskDir: { type: 'string' },
         readmePath: { type: 'string' },
-        placeholderPath: { type: 'string' },
+        metadataPath: { type: 'string' },
+        hasPlaceholder: { type: 'boolean' },
         dryRun: { type: 'boolean' },
       },
     },
     {
       type: 'object',
       additionalProperties: false,
-      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'placeholderPath', 'hadPlaceholder', 'updatedStatus', 'dryRun'],
+      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'hadPlaceholder', 'dryRun'],
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'establish' },
@@ -263,9 +262,8 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
         name: { type: 'string' },
         taskDir: { type: 'string' },
         readmePath: { type: 'string' },
-        placeholderPath: { type: 'string' },
+        metadataPath: { type: 'string' },
         hadPlaceholder: { type: 'boolean' },
-        updatedStatus: { type: 'boolean' },
         dryRun: { type: 'boolean' },
       },
     },
@@ -376,12 +374,9 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
               assessment: {
                 type: 'object',
                 additionalProperties: false,
-                required: ['looksLikePlaceholder', 'substantiveLines', 'substantiveChars', 'completedCheckboxes', 'extraFiles', 'reasons'],
+                required: ['discardProtected', 'extraFiles', 'reasons'],
                 properties: {
-                  looksLikePlaceholder: { type: 'boolean' },
-                  substantiveLines: { type: 'integer' },
-                  substantiveChars: { type: 'integer' },
-                  completedCheckboxes: { type: 'integer' },
+                  discardProtected: { type: 'boolean' },
                   extraFiles: { type: 'array', items: { type: 'string' } },
                   extraFilesTruncated: { type: 'boolean', const: true },
                   reasons: { type: 'array', items: { type: 'string' } },

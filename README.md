@@ -12,8 +12,9 @@ in [`@miorin/file-based-context-continuation`](../../packages/file-based-context
 
 ## Features
 
-- **Default `tasks/` workflow**: Works out of the box with zero customization,
-  mirroring a dated `tasks/YYYY-MM-DD-<slug>/README.md` workflow while reusing workspace templates when present.
+- **Create a complete record in one call.** Pass Markdown as `body` to `context_records` with `action: "create"`.
+  FBCC saves it verbatim in `tasks/YYYY-MM-DD-<slug>/README.md` and manages the title and stage in `.fbcc.json`.
+  Omit `body` to use a template.
 - **Root-local boundary only**: Prompt injection, `context_records`, the reply button,
   and the right-sidebar **Context records** view are all restricted strictly to root sessions
   on the local execution host (all subagents and remote hosts excluded).
@@ -48,9 +49,9 @@ in Schemastery volatile `Config` (no string-equality guessing against built-in d
 - Rows share one borderless two-line layout with balanced titles, the short date and `↗` **Open README.md** button
   on the right, and always-visible compact icon actions aligned beneath the title start (followed
   by secondary metadata).
-  Clean active records archive in one click with an **Undo** toast;
-  `.deadbeef` placeholders and non-empty `scratch/` directories open an anchored menu
-  to choose **Promote & archive** or **Discard to deadbeef** explicitly.
+  Clean formal records archive in one click with an **Undo** toast.
+  Every draft offers **Promote & archive** first. Choosing **Discard to deadbeef** asks for confirmation
+  and warns how many items in `scratch/` will be permanently removed, if any.
   Archived records prioritize non-mutating **Read-only continue** and **Restore**,
   with **Restore & continue** and **Restore & promote** in the menu.
   Routine outcomes and errors use auto-dismissing native toasts; a compact external-reference warning bar appears only
@@ -66,15 +67,15 @@ You can also change these global defaults without restarting.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| Start new records as placeholders | Off (`false`) | Opt-in `.deadbeef` workflow. When enabled, `context_records` `create` writes `.deadbeef` by default and the built-in prompt switches to placeholder/promotion guidance. |
-| Active record warning threshold | `40` | Each context folder counts active records, including placeholders. Above this number both record views show a warning. `context_records` also warns on list, search, and successful creation or restoration. Set `0` to disable. |
-| Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. While placeholder mode is on, non-empty custom templates without `{{lifecycle}}` or `.deadbeef` append the placeholder rules automatically. Leave blank to pause prompt injection while keeping the reply action and Context records view. |
+| Start new records as drafts | Off (`false`) | Keep exploratory notes of any length. For confirmed work, create a formal record with `placeholder: false` or promote an existing draft with `establish`. |
+| Active record warning threshold | `40` | Each context folder counts active records, including drafts. Above this number both record views show a warning. `context_records` also warns on list, search, and successful creation or restoration. Set `0` to disable. |
+| Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. With drafts enabled, non-empty custom prompts without `{{lifecycle}}` receive the draft instructions at the end. Leave blank to pause prompt injection while keeping the reply action and Context records view. |
 | New chat opening | Active UI language default | Prefilled after `@file` / `@folder/` chips and supports `{{dir}}`. Leave blank to prefill path references only; reset to track the interface language again. |
 
 - **Workspace-level `.dsh/context-continuation.json` menu**: Right-click a sidebar workspace
   and open **Context continuation** to jump to **Manage records**, open **Set paths…** (relative `contextDir`
   and `archiveRootDir` with non-overlap validation; blank resets to `tasks` / `archive`),
-  toggle **Start new records as placeholders**, **Require record template**,
+  toggle **Start new records as drafts**, **Require record template**,
   or reset to **Use global default** (removing the file when empty).
   Details and precedence rules live in the shared package design doc.
 
@@ -88,8 +89,8 @@ You can also change these global defaults without restarting.
 
 ## Development
 
-Build [Atelier](../../packages/dsh-atelier/README.md) before building the plugin.
-Both views use its navigation and cache.
+Build the linked [FBCC library](../../packages/file-based-context-continuation/README.md) before building the plugin.
+Both views use [Atelier](../../packages/dsh-atelier/README.md) for navigation and caching.
 
 ```sh
 pnpm install --frozen-lockfile

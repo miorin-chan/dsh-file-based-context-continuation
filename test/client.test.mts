@@ -8,7 +8,7 @@ import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/cli
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { bindingIssue, normalizeBinding, type ShortcutPlatform, type ShortcutRuntime } from '@deepseek-ai/dsh-client-shortcuts/protocol'
-import { DEFAULT_CONFIG, DEFAULT_OPENINGS } from '@miorin/file-based-context-continuation/core'
+import { builtinPromptTemplate, DEFAULT_CONFIG, DEFAULT_OPENINGS } from '@miorin/file-based-context-continuation/core'
 import type { PluginConfig } from '../src/lib/dsh.ts'
 import {
   createTestConfigForm,
@@ -469,11 +469,12 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     const placeholderSwitch = container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-placeholder-switch] button[role="switch"]')!
     const promptTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-prompt-input]')!
     const openingTextarea = container.querySelector<HTMLTextAreaElement>('[data-dsh-fbcc-opening-input]')!
-    assert.ok(placeholderSwitch.getAttribute('aria-checked') === 'false' && !promptTextarea.value.includes('.deadbeef') && openingTextarea.value.includes('Read the referenced context above'))
+    assert.ok(placeholderSwitch.getAttribute('aria-checked') === 'false' && openingTextarea.value.includes('Read the referenced context above'))
+    assert.equal(promptTextarea.value, builtinPromptTemplate(false))
 
     await act(async () => { placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
     assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'placeholderByDefault', value: true })
-    assert.ok(promptTextarea.value.includes('.deadbeef'))
+    assert.equal(promptTextarea.value, builtinPromptTemplate(true))
     await act(async () => { placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
     assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'placeholderByDefault' })
     fakeForm.calls.length = 0
@@ -507,10 +508,12 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
     assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'unset', field: 'opening' })
 
     await act(async () => { placeholderSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
-    await act(async () => { promptTextarea.focus(); setFieldValue(promptTextarea, 'Custom {{dir}}/') })
+    await act(async () => { promptTextarea.focus(); setFieldValue(promptTextarea, 'Custom {{dir}}/.deadbeef') })
     await act(async () => { promptTextarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })) })
-    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'prompt', value: { mode: 'custom', template: 'Custom {{dir}}/' } })
-    assert.ok(container.textContent?.includes('会自动追加 .deadbeef / establish'))
+    assert.deepEqual(plain(fakeForm.calls.at(-1)), { kind: 'set', field: 'prompt', value: { mode: 'custom', template: 'Custom {{dir}}/.deadbeef' } })
+    assert.ok(container.textContent?.includes('会自动追加草稿操作说明'))
+    await act(async () => { setFieldValue(promptTextarea, 'Custom {{lifecycle}}') })
+    assert.ok(!container.textContent?.includes('会自动追加草稿操作说明'))
 
     await act(async () => { root!.unmount() })
     root = undefined
@@ -539,7 +542,7 @@ test('workspace context menu toggles .dsh/context-continuation.json flags, edits
       return Response.json({
         ok: true,
         action: 'preview',
-        text: '# Clean Record\n- 状态：进行中\n\n## 目标\nConcise goal summary.\n\n## 过程记录\nDetailed log...\n',
+        text: '# Clean Record\n\n## 目标\nConcise goal summary.\n\n## 过程记录\nDetailed log...\n',
         truncated: false,
       })
     }
@@ -796,7 +799,6 @@ test('context records view loads active first with tab counts, uses toast undo a
     {
       name: '2026-12-20-clean',
       title: 'Clean Record',
-      status: '进行中',
       state: 'active',
       taskDir: 'notes/2026-12-20-clean',
       readmePath: 'notes/2026-12-20-clean/README.md',
@@ -807,19 +809,16 @@ test('context records view loads active first with tab counts, uses toast undo a
     {
       name: '2026-12-22-heavy-stub',
       title: 'Heavy Stub',
-      status: '占位',
       state: 'active',
       taskDir: 'notes/2026-12-22-heavy-stub',
       readmePath: 'notes/2026-12-22-heavy-stub/README.md',
       files: ['README.md', 'extra.md'],
       hasPlaceholder: true,
-      placeholderEstablished: true as const,
       scratchEntries: 2,
     },
     {
       name: '2026-12-23-light-stub',
       title: 'Light Stub',
-      status: '占位',
       state: 'active',
       taskDir: 'notes/2026-12-23-light-stub',
       readmePath: 'notes/2026-12-23-light-stub/README.md',
@@ -830,7 +829,6 @@ test('context records view loads active first with tab counts, uses toast undo a
     {
       name: '2026-12-10-old-formal',
       title: 'Old Formal Archive',
-      status: '已完成',
       state: 'archived',
       archiveBucket: 'formal' as const,
       taskDir: 'archive/notes/2026/2026-12-10-old-formal',
@@ -842,7 +840,6 @@ test('context records view loads active first with tab counts, uses toast undo a
     {
       name: '2026-12-11-old-dead',
       title: 'Discarded Idea',
-      status: '占位',
       state: 'archived',
       archiveBucket: 'deadbeef' as const,
       taskDir: 'archive/notes/deadbeef/2026-12-11-old-dead',
@@ -886,7 +883,7 @@ test('context records view loads active first with tab counts, uses toast undo a
     }
     if (body.action === 'establish') {
       const target = records.find(r => r.name === body.task || r.taskDir === body.task)!
-      records = records.map(r => r.name === target.name ? { ...r, hasPlaceholder: false, status: '进行中' } : r)
+      records = records.map(r => r.name === target.name ? { ...r, hasPlaceholder: false } : r)
       return Response.json({ ok: true, action: 'establish', name: target.name, taskDir: target.taskDir, hadPlaceholder: true })
     }
     if (body.action === 'archive') {
@@ -933,7 +930,7 @@ test('context records view loads active first with tab counts, uses toast undo a
       return Response.json({
         ok: true,
         action: 'preview',
-        text: '# Clean Record\n- 状态：进行中\n\n## 目标\nConcise goal summary.\n\n## 过程记录\nDetailed log...\n',
+        text: '# Clean Record\n\n## 目标\nConcise goal summary.\n\n## 过程记录\nDetailed log...\n',
         truncated: false,
       })
     }
@@ -1056,6 +1053,10 @@ test('context records view loads active first with tab counts, uses toast undo a
 
     const activeRows = [...container.querySelectorAll('[data-dsh-fbcc-record]')].map(el => el.getAttribute('data-dsh-fbcc-record'))
     assert.deepEqual(activeRows, ['2026-12-20-clean', '2026-12-23-light-stub', '2026-12-22-heavy-stub'])
+    const filter = container.querySelector<HTMLInputElement>('.dsh-fbcc-panel-search')!
+    await act(async () => setFieldValue(filter, '草稿'))
+    assert.equal(container.querySelectorAll('[data-dsh-fbcc-record]').length, 2)
+    await act(async () => setFieldValue(filter, ''))
     assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]')?.getAttribute('data-current') === 'true')
     assert.ok(!container.querySelector('button button'))
     const cleanRow = container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]')!
@@ -1141,12 +1142,23 @@ test('context records view loads active first with tab counts, uses toast undo a
     assert.ok(!warning())
     assert.ok(container.querySelector('[data-dsh-fbcc-record="2026-12-20-clean"]'))
 
-    // Heavy placeholder with scratch=2 opens anchored Archive menu instead of inline card expansion.
+    // A draft with scratch items requires explicit cleanup and archive choices.
     const callsBeforeHeavy = routeCalls.length
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-22-heavy-stub"] [data-dsh-fbcc-action="archive"]')!.click()
     })
     assert.equal(routeCalls.length, callsBeforeHeavy)
+    const discardDropItem = [...container.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === '清理 2 个临时项并归入废稿')!
+    await act(async () => { discardDropItem.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    const discardDialog = document.body.querySelector('[role="dialog"]')!
+    assert.match(discardDialog?.textContent ?? '', /Heavy Stub.*废稿.*2 个临时项.*无法恢复/)
+    const cancel = [...discardDialog.querySelectorAll('button')].find(el => el.textContent === '取消')!
+    await act(async () => { cancel.click() })
+    assert.ok(!document.body.querySelector('[role="dialog"]'))
+    assert.equal(routeCalls.length, callsBeforeHeavy)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-22-heavy-stub"] [data-dsh-fbcc-action="archive"]')!.click()
+    })
     const promoteDropItem = [...container.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === '清理 2 个临时项并正式归档')!
     assert.ok(promoteDropItem)
     await act(async () => { promoteDropItem.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
@@ -1155,7 +1167,24 @@ test('context records view loads active first with tab counts, uses toast undo a
       action: 'archive', sessionId: 's-source', task: 'notes/2026-12-22-heavy-stub', dropScratch: true, establish: true,
     })
 
-    // Promote light placeholder via More menu.
+    // Even a README-only draft must have an explicit discard action. Undo before promoting it.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-23-light-stub"] [data-dsh-fbcc-action="archive"]')!.click()
+    })
+    const draftMenu = [...container.querySelectorAll('[role="menuitem"]')]
+    assert.deepEqual(draftMenu.map(item => item.textContent), ['正式归档', '归入废稿'])
+    await act(async () => { draftMenu[1]!.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    assert.ok(!routeCalls.some(c => c.action === 'archive' && c.task === 'notes/2026-12-23-light-stub'))
+    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(el => el.textContent === '归入废稿')!
+    await act(async () => { confirm.click() })
+    await new Promise(r => setTimeout(r, 25))
+    assert.deepEqual(plain(routeCalls.find(c => c.action === 'archive' && c.task === 'notes/2026-12-23-light-stub')), {
+      action: 'archive', sessionId: 's-source', task: 'notes/2026-12-23-light-stub', forcePlaceholder: true,
+    })
+    await act(async () => { toastEl.querySelector<HTMLButtonElement>('[data-mock-toast-action]')!.click() })
+    await new Promise(r => setTimeout(r, 25))
+
+    // Promote a draft via More menu.
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-record="2026-12-23-light-stub"] [data-dsh-fbcc-action="more"]')!.click()
     })

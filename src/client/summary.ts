@@ -14,17 +14,6 @@ const DEFAULT_MAX_CHARS = 480
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/
 const H1_RE = /^#\s+/
 const H2_RE = /^##\s+(.+?)\s*#*$/
-const HEADER_META_RE = /^-\s*(?:状态|开始日期|Status|State|Started|Date|Start Date)[：:]\s*.*$/iu
-const EMPTY_META_RE = /^-\s*[^：:[\]]+[：:]\s*$/u
-const EMPTY_CHECKBOX_RE = /^-\s*\[\s\]\s*$/
-const PARENTHETICAL_HINT_RE = /^(?:（[^）]+）|\([^)]+\))$/
-
-function isNoiseLine(trimmed: string): boolean {
-  return HEADER_META_RE.test(trimmed)
-    || EMPTY_META_RE.test(trimmed)
-    || EMPTY_CHECKBOX_RE.test(trimmed)
-    || PARENTHETICAL_HINT_RE.test(trimmed)
-}
 
 interface ParsedSection {
   readonly heading?: string
@@ -113,8 +102,6 @@ function splitSections(markdown: string): { readonly lead: ParsedSection; readon
       if (currentLines.length > 0) currentLines.push('')
       continue
     }
-
-    if (isNoiseLine(trimmed)) continue
 
     currentLines.push(line)
     currentHasSubstantive = true

@@ -287,7 +287,7 @@ function SettingsFormBody({ form, preference, t }: SettingsInjected & Pick<Setti
         description={t('promptDesc')}
         hint={(draft) => {
           if (draft.trim() === '') return t('promptDisabledHint')
-          if ((promptCfg.mode === 'custom' || draft !== defaultPrompt) && configuredPlaceholder && !draft.includes('{{lifecycle}}') && !draft.includes('.deadbeef')) {
+          if ((promptCfg.mode === 'custom' || draft !== defaultPrompt) && configuredPlaceholder && !draft.includes('{{lifecycle}}')) {
             return t('promptPlaceholderAppendedHint')
           }
           return undefined

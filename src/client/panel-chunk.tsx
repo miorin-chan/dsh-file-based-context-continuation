@@ -73,7 +73,6 @@ const MENTION_TOKEN_RE = /(?:^|[\s([{"'])@(?:"([^"\n]+)"|([^\s,.;:!?)\]}"']+))/g
 const PAGE_SIZE = 80
 
 type TabScope = Reading['scope']
-type ArchiveMode = 'default' | 'establish' | 'forcePlaceholder'
 
 export interface RecordCounts {
   readonly active: number
@@ -84,7 +83,6 @@ export interface RecordCounts {
 interface RecordRow {
   readonly name: string
   readonly title: string
-  readonly status?: string
   readonly state: 'active' | 'archived'
   readonly archiveBucket?: 'formal' | 'deadbeef'
   readonly taskDir: string
@@ -93,7 +91,6 @@ interface RecordRow {
   readonly omittedFiles?: number
   readonly omittedDirs?: readonly string[]
   readonly hasPlaceholder: boolean
-  readonly placeholderEstablished?: true
   readonly scratchEntries: number
 }
 
@@ -934,7 +931,8 @@ type Target =
   | { kind: 'session'; sessionId: SessionId; canArchive: boolean; citedKey: string; cwd?: string }
 
 type RecordAction =
-  | { action: 'archive'; mode: ArchiveMode; dropScratch: boolean }
+  | { action: 'archive'; mode: 'default' | 'establish'; dropScratch: boolean }
+  | { action: 'request-discard' }
   | { action: 'establish' }
   | { action: 'restore'; continueAfter: boolean; establish: boolean; archiveSource: boolean }
   | { action: 'handoff'; archiveSource: boolean }
@@ -1067,11 +1065,6 @@ function RecordSummaryModal({
       : record.hasPlaceholder
         ? { tone: 'warning' as const, label: t('recordPlaceholderTag') }
         : { tone: 'success' as const, label: t('recordStateActive') }
-  const normalizedStatus = record.status?.trim()
-  const showStatusTag = Boolean(
-    normalizedStatus
-    && normalizedStatus.toLowerCase() !== lifecycleBadge.label.toLowerCase(),
-  )
   const omittedFiles = record.omittedFiles ?? 0
   const showFiles = record.files.length > 0 || omittedFiles > 0
 
@@ -1192,7 +1185,6 @@ function RecordSummaryModal({
       <div className="dsh-fbcc-summary-body" data-dsh-fbcc-summary-modal="">
         <div className="dsh-fbcc-summary-meta">
           <Tag tone={lifecycleBadge.tone}>{lifecycleBadge.label}</Tag>
-          {showStatusTag && <Tag tone="outline">{normalizedStatus}</Tag>}
           {isCurrent && <Tag tone="info">{t('sidebarCurrentSessionTag')}</Tag>}
           {record.scratchEntries > 0 && <Tag tone="warning">{t('sidebarScratchTag', { n: record.scratchEntries })}</Tag>}
           {date !== '' && <span className="dsh-fbcc-summary-date">{date}</span>}
@@ -1469,7 +1461,7 @@ function ReaderPane({
 
 function buildArchiveMenuItems(record: RecordRow, t: PropsLocale<typeof namespace>['t']): MenuEntry[] {
   const drop = record.scratchEntries > 0
-  if (record.hasPlaceholder && record.placeholderEstablished) {
+  if (record.hasPlaceholder) {
     return [
       {
         id: 'archive-establish',
@@ -1479,25 +1471,10 @@ function buildArchiveMenuItems(record: RecordRow, t: PropsLocale<typeof namespac
       },
       {
         id: 'archive-discard',
+        danger: true,
         label: drop
           ? t('sidebarDiscardDropScratch', { n: record.scratchEntries })
           : t('sidebarActionDiscardPlaceholder'),
-      },
-    ]
-  }
-  if (record.hasPlaceholder) {
-    return [
-      {
-        id: 'archive-default',
-        label: drop
-          ? t('sidebarDiscardDropScratch', { n: record.scratchEntries })
-          : t('sidebarActionDiscardPlaceholder'),
-      },
-      {
-        id: 'archive-establish',
-        label: drop
-          ? t('sidebarPromoteArchiveDropScratch', { n: record.scratchEntries })
-          : t('sidebarActionPromoteArchive'),
       },
     ]
   }
@@ -1519,7 +1496,7 @@ function parseArchiveMenuSelection(id: string, record: RecordRow): RecordAction 
     case 'archive-establish':
       return { action: 'archive', mode: 'establish', dropScratch }
     case 'archive-discard':
-      return { action: 'archive', mode: 'forcePlaceholder', dropScratch }
+      return { action: 'request-discard' }
     default:
       return undefined
   }
@@ -1946,6 +1923,7 @@ function RecordsList({
   const { scope, search, selected, includeDeadbeef } = state
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const [summaryTarget, setSummaryTarget] = useState<RecordRow | null>(null)
+  const [discardPath, setDiscardPath] = useState<string | null>(null)
   const [reader, setReader] = useState<{ record: RecordRow; file: string } | null>(null)
   const [isBusy, setBusy] = useState(false)
   const [extWarning, setExtWarning] = useState<ExternalRefWarning | null>(null)
@@ -2127,7 +2105,12 @@ function RecordsList({
     }
   }
 
-  async function run(record: RecordRow, command: RecordAction) {
+  async function run(record: RecordRow, command: RecordAction | { action: 'archive'; mode: 'forcePlaceholder'; dropScratch: boolean }) {
+    if (command.action === 'request-discard' || (command.action === 'archive' && command.mode === 'default' && record.hasPlaceholder)) {
+      setSummaryTarget(null)
+      setDiscardPath(record.taskDir)
+      return
+    }
     if (command.action === 'copy-ref') {
       const mention = listing ? formatRecordMention(listing.rootDir, record.taskDir) : `@${record.taskDir}/`
       const ok = await copyToClipboard(mention)
@@ -2247,10 +2230,11 @@ function RecordsList({
     return sorted.filter(row => (
       row.title.toLowerCase().includes(needle)
       || row.name.toLowerCase().includes(needle)
-      || (row.status?.toLowerCase().includes(needle) ?? false)
+      || (row.hasPlaceholder ? 'draft' : 'established').includes(needle)
+      || (row.hasPlaceholder && t('recordPlaceholderTag').toLowerCase().includes(needle))
       || row.files.some(file => file.toLowerCase().includes(needle))
     ))
-  }, [scopeRows, scope, includeDeadbeef, citedNames, needle])
+  }, [scopeRows, scope, includeDeadbeef, citedNames, needle, t])
 
   const shownRows = filteredRows.slice(0, visibleCount)
   const remainingCount = filteredRows.length - shownRows.length
@@ -2258,6 +2242,7 @@ function RecordsList({
   const activeSummaryRecord = summaryTarget === null
     ? null
     : (scopeRows?.find(row => row.taskDir === summaryTarget.taskDir) ?? summaryTarget)
+  const discardTarget = discardPath === null ? undefined : listing?.active?.find(row => row.hasPlaceholder && row.taskDir === discardPath)
   const hasReader = target.kind === 'workspace' && reader !== null
 
   const handleRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, openMore: () => void) => {
@@ -2544,6 +2529,31 @@ function RecordsList({
         )}
       </div>
 
+      {discardTarget && (
+        <Modal
+          open
+          tone="warning"
+          title={t('sidebarActionDiscardPlaceholder')}
+          description={t('discardConfirm', { name: discardTarget.title })}
+          closeLabel={t('dialogClose')}
+          onClose={() => setDiscardPath(null)}
+          footer={(
+            <div className="dsh-fbcc-summary-footer-group">
+              <Button variant="outline" size="sm" data-modal-autofocus="" onClick={() => setDiscardPath(null)}>
+                {t('dialogCancel')}
+              </Button>
+              <Button variant="primary" size="sm" disabled={isBusy} onClick={() => {
+                setDiscardPath(null)
+                void run(discardTarget, { action: 'archive', mode: 'forcePlaceholder', dropScratch: discardTarget.scratchEntries > 0 })
+              }}>
+                {t('sidebarActionDiscardPlaceholder')}
+              </Button>
+            </div>
+          )}
+        >
+          {discardTarget.scratchEntries > 0 && t('discardScratchWarning', { n: discardTarget.scratchEntries })}
+        </Modal>
+      )}
       {activeSummaryRecord !== null && (
         <RecordSummaryModal
           key={activeSummaryRecord.taskDir}

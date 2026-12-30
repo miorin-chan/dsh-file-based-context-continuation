@@ -5,8 +5,6 @@ import { extractReadmeSummary } from '../src/client/summary.ts'
 test('extractReadmeSummary prefers lead prose and tracks trailing substantive sections', () => {
   const multi = [
     '# Auth Flow Review',
-    '- Status: in-progress',
-    '- Started: 2026-12-24',
     '',
     'Confirmed callback parameter validation issue in OAuth handler.',
     'Regression tests still need to be added.',
@@ -19,9 +17,9 @@ test('extractReadmeSummary prefers lead prose and tracks trailing substantive se
     hasMore: true,
   })
 
-  const shortOnly = '# Quick Note\n\nSingle concise takeaway.\n'
+  const shortOnly = '- 状态：等待测试结果\n（明天复查）\n'
   assert.deepEqual(extractReadmeSummary(shortOnly), {
-    excerpt: 'Single concise takeaway.',
+    excerpt: '- 状态：等待测试结果\n（明天复查）',
     hasMore: false,
   })
 })
@@ -30,9 +28,7 @@ test('extractReadmeSummary falls back to first substantive H2 section demoted to
   const templated = [
     '# 某项改造任务',
     '',
-    '- 状态：进行中',
-    '- 开始日期：2026-12-29',
-    '- 相关会话/负责人：',
+    '## 背景',
     '',
     '## 目标',
     '',
@@ -53,26 +49,8 @@ test('extractReadmeSummary falls back to first substantive H2 section demoted to
   })
 })
 
-test('extractReadmeSummary returns empty excerpt for untouched placeholder templates', () => {
-  const stub = [
-    '# <任务名>',
-    '',
-    '- 状态：占位',
-    '- 开始日期：YYYY-MM-DD',
-    '- 相关会话/负责人：',
-    '',
-    '## 目标',
-    '',
-    '（一句话：这次要回答/交付什么）',
-    '',
-    '## 完成标准',
-    '',
-    '- [ ]',
-    '',
-    '## 结论',
-    '',
-    '(fill in after completion)',
-  ].join('\n')
+test('extractReadmeSummary returns empty excerpt for templates with headings only', () => {
+  const stub = '# 任务名\n\n## 目标\n\n## 结论\n'
 
   assert.deepEqual(extractReadmeSummary(stub), {
     excerpt: '',
