@@ -52,7 +52,10 @@ import {
   extractAssistantMarkdown,
   extractContextTargets,
   matchContextTargets,
+  parseRecordFilePath,
+  parseRecordName,
 } from '@miorin/file-based-context-continuation/core'
+import type { RecordCounts, TaskRecordSummary as RecordRow } from '@miorin/file-based-context-continuation/node'
 import { recordsKey, type WorkspaceConfigClient } from './workspace-menu.js'
 import type { createRecordsReading, Reading } from './reading.js'
 import {
@@ -68,31 +71,10 @@ import type { namespace } from './locales.js'
 import { extractReadmeSummary } from './summary.js'
 import type { FbccToastStore } from './toast.js'
 
-const RECORD_NAME_RE = /^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*$/
 const MENTION_TOKEN_RE = /(?:^|[\s([{"'])@(?:"([^"\n]+)"|([^\s,.;:!?)\]}"']+))/g
 const PAGE_SIZE = 80
 
 type TabScope = Reading['scope']
-
-export interface RecordCounts {
-  readonly active: number
-  readonly archivedFormal: number
-  readonly archivedDeadbeef: number
-}
-
-interface RecordRow {
-  readonly name: string
-  readonly title: string
-  readonly state: 'active' | 'archived'
-  readonly archiveBucket?: 'formal' | 'deadbeef'
-  readonly taskDir: string
-  readonly readmePath?: string
-  readonly files: readonly string[]
-  readonly omittedFiles?: number
-  readonly omittedDirs?: readonly string[]
-  readonly hasPlaceholder: boolean
-  readonly scratchEntries: number
-}
 
 interface ExternalRefItem {
   readonly file: string
@@ -722,16 +704,15 @@ function formatRecordMention(rootDir: string, taskDir: string): string {
 }
 
 function stripDatePrefix(name: string): string {
-  return RECORD_NAME_RE.test(name) ? name.slice(11) : name
+  return parseRecordName(name)?.slug ?? name
 }
 
 function fullDate(name: string): string {
-  return RECORD_NAME_RE.test(name) ? name.slice(0, 10) : ''
+  return parseRecordName(name)?.date ?? ''
 }
 
 function shortDate(name: string, currentYear: string): string {
-  if (!RECORD_NAME_RE.test(name)) return ''
-  const date = name.slice(0, 10)
+  const date = fullDate(name)
   return date.startsWith(`${currentYear}-`) ? date.slice(5) : date
 }
 
@@ -789,7 +770,7 @@ function extractNodeCitedNames(
   const addTargets = (targets: readonly { readonly subpath: string }[]) => {
     for (const target of targets) {
       const lead = target.subpath.split('/', 1)[0]
-      if (lead !== undefined && RECORD_NAME_RE.test(lead)) names.add(lead)
+      if (lead !== undefined && parseRecordName(lead) !== undefined) names.add(lead)
     }
   }
   if (isAssistantStepNode(node)) {
@@ -938,14 +919,6 @@ type RecordAction =
   | { action: 'handoff'; archiveSource: boolean }
   | { action: 'insert' }
   | { action: 'copy-ref' }
-
-function isPreviewableCompanionFile(file: string): boolean {
-  if (file === 'README.md') return true
-  if (file.includes('\\') || file.startsWith('/') || file.endsWith('/')) return false
-  const parts = file.split('/')
-  if (parts.length > 2 || parts[0] === 'scratch') return false
-  return parts.every(part => part !== '' && part !== '.' && part !== '..' && !part.startsWith('.'))
-}
 
 type RouteScope = { readonly workspaceId: WorkspaceId } | { readonly sessionId: SessionId }
 
@@ -1266,7 +1239,7 @@ function ReaderPane({
   onAction(command: RecordAction): void
 }) {
   const files = useMemo(() => {
-    const filtered = record.files.filter(isPreviewableCompanionFile)
+    const filtered = record.files.filter(file => parseRecordFilePath(file) !== undefined)
     if (record.readmePath !== undefined && !filtered.includes('README.md')) {
       return ['README.md', ...filtered]
     }
@@ -2028,7 +2001,7 @@ function RecordsList({
     file === 'README.md' && record.readmePath !== undefined ? record.readmePath : `${record.taskDir}/${file}`
   )
   const canOpenDocument = (record: RecordRow, file: string): boolean => {
-    if (!isPreviewableCompanionFile(file)) return false
+    if (parseRecordFilePath(file) === undefined) return false
     const hasFile = file === 'README.md' ? record.readmePath !== undefined : record.files.includes(file)
     if (!hasFile) return false
     return target.kind === 'workspace' ? true : canOpenFile(docPathFor(record, file))

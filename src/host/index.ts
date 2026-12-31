@@ -102,8 +102,6 @@ export function apply(ctx: PluginContext, config?: HostConfig): void {
       const g = currentGlobalConfig()
       const service = createContextContinuationService({
         ...(hasRoot ? { rootDir } : {}),
-        ignoreWorkspaceConfig: !hasRoot,
-        lockRoot: !hasRoot,
         placeholderByDefault: g.placeholderByDefault,
         prompt: g.prompt,
         opening: g.opening,

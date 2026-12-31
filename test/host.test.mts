@@ -7,7 +7,7 @@ import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-prompt'
 import { assertSupportedJsonSchema, validateJsonSchemaValue, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { resolvePromptText, type TemplateConfig } from '@miorin/file-based-context-continuation/core'
-import { createContextContinuationService, formatContextResult, type ContextRecordsExecutionResult } from '@miorin/file-based-context-continuation/node'
+import { createContextContinuationService, formatContextResult, parseContextRecordsArgs, type ContextRecordsExecutionResult } from '@miorin/file-based-context-continuation/node'
 import { apply, Config, inject, name } from '../index.js'
 import { PROMPT_RETIREMENT, PROMPT_SECTION_NAME, RECORDS_API_PATH, TOOL_NAME } from '../lib/dsh.js'
 
@@ -248,7 +248,7 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     const draft = { action: 'create', slug: 'stub', date: '2026-12-24', body }
     assert.deepEqual(validateJsonSchemaValue(tool.parameters, draft), [])
     const rejected = await tool.execute({ ...draft, body: 42 }, makeExec(host.agent)) as Record<string, unknown>
-    assert.equal(rejected.reason, 'invalid-arguments')
+    assert.equal(rejected.reason, 'invalid-input')
     assert.ok(!existsSync(join(root, 'docs/context/2026-12-24-stub')))
     const stub = await tool.execute(draft, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(stub.metadataPath, 'docs/context/2026-12-24-stub/.fbcc.json')
@@ -312,10 +312,10 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
     const roSearch = await roTool.execute({ action: 'search', query: 'stub' }, makeExec(roHost.agent)) as Record<string, unknown>
     assert.ok(roSearch.ok === true && roHost.approvalCalls.length === 0)
     const roArcDenied = await roTool.execute({ action: 'archive', task: 'override' }, makeExec(roHost.agent)) as Record<string, unknown>
-    assert.ok(roArcDenied.reason === 'sandbox-denied' && roHost.approvalCalls.length === 1)
+    assert.ok(roArcDenied.reason === 'write-denied' && roHost.approvalCalls.length === 1)
     assert.ok(roHost.approvalReasons[0]?.includes('custom-arc/docs/context'))
     const roRestoreDenied = await roTool.execute({ action: 'restore', task: 'override' }, makeExec(roHost.agent)) as Record<string, unknown>
-    assert.ok(roRestoreDenied.reason === 'sandbox-denied' && roHost.approvalCalls.length === 2)
+    assert.ok(roRestoreDenied.reason === 'write-denied' && roHost.approvalCalls.length === 2)
     assert.ok(roHost.approvalReasons[1]?.includes('custom-arc/docs/context'))
     assert.equal(tool.isConcurrencySafe?.({ action: 'restore', task: 'override', dryRun: true }), true)
     assert.equal(tool.isConcurrencySafe?.({ action: 'restore', task: 'override' }), false)
@@ -339,7 +339,7 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
       const res = await h.toolRegistries[0]!.get(TOOL_NAME, h.agent)!.execute({ action: 'create', slug: `m-${Math.random().toString(36).slice(2, 6)}`, date: '2026-12-24' }, makeExec(h.agent)) as Record<string, unknown>
       assert.equal(res.ok, ok)
       assert.equal(h.approvalCalls.length, calls)
-      if (!ok) assert.equal(res.reason, 'sandbox-denied')
+      if (!ok) assert.equal(res.reason, 'write-denied')
     }
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -382,7 +382,7 @@ test('tool, prompt and pages locate the same workspace, name it, and ask before 
 
   // From a subfolder, the workspace above is used. Writing there leaves the sandbox and needs approval.
   const denied = open(below, 'rejected')
-  assert.equal((await denied.run({ action: 'create', slug: 'up', date: '2026-12-31' })).reason, 'sandbox-denied')
+  assert.equal((await denied.run({ action: 'create', slug: 'up', date: '2026-12-31' })).reason, 'write-denied')
   assert.ok(denied.host.approvalReasons[0]?.includes(join(outer, 'tasks')) && !existsSync(join(outer, 'tasks')))
   const allowed = open(below, 'allowed-once')
   assert.equal((await allowed.run({ action: 'create', slug: 'up', date: '2026-12-31' })).workspace, outer)
@@ -395,6 +395,38 @@ test('tool, prompt and pages locate the same workspace, name it, and ask before 
     assert.deepEqual((page.json.records as { name: string }[]).map(row => row.name), ['2026-12-31-up'])
     assert.equal((await post(allowed.host.routes[0]!, { action: 'list', ...target, workspace: nested })).status, 400)
   }
+})
+
+test('the tool returns exactly what the shared service returns, and settings follow the rules of init', async t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-parity-')))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const roots = { tool: join(base, 'tool'), service: join(base, 'service') }
+  for (const root of Object.values(roots)) mkdirSync(root)
+  const host = createMockHost({ sessionCwd: roots.tool, workspaces: { registered: roots.tool } })
+  apply(host.ctx, {})
+  t.after(host.dispose)
+  const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
+  const service = createContextContinuationService({ rootDir: roots.service, surface: 'tool' })
+  const relative = (value: unknown, root: string) => JSON.parse(JSON.stringify(value).replaceAll(root, '<ROOT>')) as unknown
+  for (const args of [
+    { action: 'create', slug: 'flow', date: '2026-12-31', body: '# Flow\n', placeholder: true },
+    { action: 'establish', task: 'flow' },
+    { action: 'search', query: 'flow' },
+    { action: 'archive', task: 'flow' },
+    { action: 'restore', task: 'flow', dryRun: true },
+    { action: 'list', scope: 'all' },
+    { action: 'audit' },
+  ]) {
+    const parsed = parseContextRecordsArgs(args)
+    assert.ok(parsed.ok)
+    const expected = await service.executeRecords(parsed.value)
+    assert.deepEqual(relative(await tool.execute(args, makeExec(host.agent)), roots.tool), relative(expected, roots.service), args.action)
+  }
+
+  const moved = await post(host.routes[0]!, { action: 'workspace-config-set', workspaceId: 'registered', patch: { archiveRootDir: 'old' } })
+  assert.deepEqual([moved.status, moved.json.reason], [409, 'already-exists'])
+  assert.match(String(moved.json.message), /Move archive\/tasks\/ \(1 archived\) to old\/tasks\//)
+  assert.ok(!existsSync(join(roots.tool, '.fbcc')))
 })
 
 test('a missing or broken config.json fails the tool and pages with the reason while the prompt still renders', async t => {
@@ -449,13 +481,13 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
     const rejectedOverride = await tool.execute({ action: 'list', contextDir: 'other' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(rejectedOverride.ok, false)
-    assert.equal(rejectedOverride.reason, 'invalid-arguments')
+    assert.equal(rejectedOverride.reason, 'invalid-input')
     const rejectedRequireTemplate = await tool.execute({ action: 'create', slug: 'x', requireTemplate: false }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(rejectedRequireTemplate.ok, false)
-    assert.equal(rejectedRequireTemplate.reason, 'invalid-arguments')
+    assert.equal(rejectedRequireTemplate.reason, 'invalid-input')
     const rejectedCrossAction = await tool.execute({ action: 'list', dropScratch: true }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(rejectedCrossAction.ok, false)
-    assert.equal(rejectedCrossAction.reason, 'invalid-arguments')
+    assert.equal(rejectedCrossAction.reason, 'invalid-input')
     const archived = await tool.execute({ action: 'archive', task: 'demo' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(archived.ok, true)
     const archivedList = await tool.execute({ action: 'list', scope: 'archived' }, makeExec(host.agent)) as { ok: boolean; records: { name: string; state: string }[] }
@@ -829,6 +861,8 @@ test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, 
       assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: 'ws-b', patch })).status, 400)
     }
 
+    // Changing folders is refused while the old one holds records.
+    rmSync(join(wsPlain, 'tasks'), { recursive: true })
     const emittedBefore = host.emitted.length
     const setB = await post(route, {
       action: 'workspace-config-set',

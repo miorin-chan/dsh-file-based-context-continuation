@@ -9,8 +9,11 @@
 - Use the nearest `.fbcc/` at or above the session folder in the tool, system prompt, record pages and workspace menu.
   Writing above the session folder asks for approval when the sandbox requires it.
 - Report a `.fbcc/` folder without `config.json` and how to restore it, instead of showing no records.
-- Report an invalid `config.json` with the reason, instead of ignoring it, and never overwrite it
-  when a single setting is changed.
+- Report an invalid `config.json` with the reason, instead of ignoring it, and never overwrite it.
+- Refuse a folder change or reset in the workspace menu while the old folders still hold records,
+  as `fbcc init` does, instead of hiding them.
+- Name failures as the other hosts do: `invalid-input` and `write-denied` replace `invalid-arguments`
+  and `sandbox-denied`.
 
 ## 0.1.2 — 2026-12-30
 

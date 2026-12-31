@@ -1,6 +1,6 @@
 /** Owner-only records route for the workspace page, Session sidebar and reply action. */
-import { realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute } from 'node:path'
+import { statSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -8,33 +8,21 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import {
-  DEFAULT_ARCHIVE_DIR,
-  applyWorkspaceContextPatch,
   parseWorkspaceContextPatch,
   type TemplateConfig,
   type WorkspaceContextPatch,
 } from '@miorin/file-based-context-continuation/core'
 import {
-  ContextContinuationError,
-  contextPathFrom,
   createContextContinuationService,
   httpStatusForContextErrorCode,
-  isPathWithinRoots,
   parseContextRecordsArgs,
   parseHandoffArgs,
-  readWorkspaceContextConfig,
-  resolveContextPaths,
-  resolveEffectiveContextConfig,
-  resolveWorkspaceRoot,
   toContextContinuationError,
-  workspaceContextConfigPath,
-  writeWorkspaceContextConfig,
   type ParsedContextRecordsArgs,
   type ParsedHandoffArgs,
 } from '@miorin/file-based-context-continuation/node'
 import { jsonResponse as json, readJsonObjectBody, registerFetchRoute } from '@miorin/dsh-http-bridge/host'
 import { ENTRY_ID, RECORDS_API_PATH } from '../lib/dsh.js'
-import { previewRecord } from './preview.js'
 import { isSubagentSession } from './tool.js'
 
 export interface ContextRecordsRouteGlobalConfig {
@@ -152,53 +140,42 @@ async function resolveSessionRoot(
   return root ?? failure(409, 'no-working-directory', 'No local working directory is available for this session.')
 }
 
-function assertLocal(path: string, rootDir: string) {
-  if (!isPathWithinRoots(path, [rootDir])) {
-    throw new ContextContinuationError('outside-context', 'Record paths must stay inside the local working directory.')
-  }
-}
-
 async function execute(
   directory: string, operation: Operation, options: ContextRecordsRouteOptions, signal: AbortSignal,
 ): Promise<Response> {
   if (!isAbsolute(directory) || !statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
     return failure(409, 'no-working-directory', 'No local working directory is available.')
   }
-  // Same lookup as the tool, so the pages show the records that a session in this directory writes.
-  const rootDir = resolveWorkspaceRoot(directory)
-  // Writes create a temporary sibling before renaming over the configuration file.
-  const configPath = workspaceContextConfigPath(rootDir)
-  assertLocal(dirname(configPath), rootDir)
-  assertLocal(configPath, rootDir)
-  const { action } = operation
-  if (action === 'workspace-config-set') {
-    const merged = operation.patch === null ? {} : applyWorkspaceContextPatch(readWorkspaceContextConfig(rootDir), operation.patch)
-    writeWorkspaceContextConfig(rootDir, merged)
-    options.onWorkspaceConfigChanged?.()
-  }
-  const { workspaceConfig, archiveRootDir = DEFAULT_ARCHIVE_DIR, ...settings } = resolveEffectiveContextConfig({
-    rootDir, global: options.getGlobalConfig(),
+  // Page operations run without asking for approval, so they may not leave the workspace.
+  const service = createContextContinuationService({
+    ...options.getGlobalConfig(), rootDir: directory, confineToWorkspace: true, surface: 'ui',
   })
-  const effective = { ...settings, archiveRootDir }
-  const identity = {
-    rootDir: realpathSync(rootDir),
-    effective,
-    contextPath: contextPathFrom(directory, rootDir, effective.contextDir),
-  }
-  switch (operation.action) {
+  const { action } = operation
+  switch (action) {
+    case 'session-config-get': {
+      const { rootDir, contextPath, effective } = service.describeWorkspace()
+      return json({ ok: true, action, rootDir, contextPath, effective })
+    }
     case 'workspace-config-get':
-    case 'workspace-config-set': return json({ ok: true, action, ...identity, workspaceConfig })
-    case 'session-config-get': return json({ ok: true, action, ...identity })
+      return json({ ok: true, action, ...service.describeWorkspace() })
+    case 'workspace-config-set': {
+      const description = await service.configureWorkspace(operation.patch)
+      options.onWorkspaceConfigChanged?.()
+      return json({ ok: true, action, ...description })
+    }
+    case 'preview':
+      return json(await service.previewRecord(operation, { signal }))
+    case 'handoff':
+      return json(service.prepareHandoff(operation.args))
+    case 'list': {
+      const { rootDir, contextPath, effective } = service.describeWorkspace()
+      return json({ ...await service.executeRecords(operation, undefined, { signal }), rootDir, contextPath, effective })
+    }
+    case 'establish':
+    case 'archive':
+    case 'restore':
+      return json(await service.executeRecords(operation, undefined, { signal }))
   }
-  // The standalone service supports external directories. Owner UI operations stay inside this root.
-  const paths = resolveContextPaths({ rootDir, contextDir: effective.contextDir, archiveRootDir })
-  assertLocal(paths.contextDirAbs, rootDir)
-  assertLocal(paths.archiveBaseAbs, rootDir)
-  if (operation.action === 'preview') return json(await previewRecord(paths, operation.task, signal, operation.file))
-  const service = createContextContinuationService({ rootDir, lockRoot: true, ...effective, ignoreWorkspaceConfig: true, surface: 'ui' })
-  if (operation.action === 'handoff') return json(service.prepareHandoff(operation.args))
-  const result = await service.executeRecords(operation, undefined, { signal })
-  return json(result.action === 'list' ? { ...result, ...identity } : result)
 }
 
 /** Register the owner-authenticated `RECORDS_API_PATH` fetch route on a `connection` scope. */

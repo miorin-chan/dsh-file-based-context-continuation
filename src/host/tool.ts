@@ -1,7 +1,6 @@
 /**
- * Root-agent `context_records` tool reusing the shared parser, schema, and
- * executor from `@miorin/file-based-context-continuation/node`, bound to the
- * workspace located for each call and to DSH sandbox/approval policies.
+ * Root-agent `context_records` tool. The shared service runs the whole call; this
+ * module supplies the session directory, DSH sandbox/approval, and tool cards.
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -13,17 +12,17 @@ import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory
 import { isPlainObject } from '@miorin/file-based-context-continuation/core'
 import {
   CONTEXT_RECORDS_PARAMETERS_SCHEMA,
+  CONTEXT_RECORDS_RESULT_SCHEMAS,
   CONTEXT_RECORDS_TOOL_DESCRIPTION,
-  LIST_RECORDS_SCOPES,
+  ContextContinuationError,
   createContextContinuationService,
   formatContextResult,
   isPathWithinRoots,
   parseContextRecordsArgs,
-  resolveContextPaths,
-  resolveEffectiveContextConfig,
-  resolveWorkspaceRoot,
   toContextContinuationError,
+  writeActionOf,
   type ContextRecordsExecutionResult,
+  type RecordWriteRequest,
 } from '@miorin/file-based-context-continuation/node'
 import { TOOL_NAME } from '../lib/dsh.js'
 
@@ -77,297 +76,10 @@ function renderResult(_args: unknown, value: unknown): ContentBlock[] {
   return [{ type: 'text', text: formatContextResult(value as ContextRecordsExecutionResult).text }]
 }
 
-const EXTERNAL_REF_SCHEMA: JsonSchemaNode = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['file', 'line'],
-  properties: {
-    file: { type: 'string' },
-    line: { type: 'integer' },
-  },
-}
-
-const ARCHIVE_BUCKET_SCHEMA: JsonSchemaNode = {
-  type: 'string',
-  enum: ['formal', 'deadbeef'],
-}
-
-const RECORD_SUMMARY_SCHEMA: JsonSchemaNode = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['name', 'title', 'state', 'taskDir', 'files', 'hasPlaceholder', 'scratchEntries'],
-  properties: {
-    name: { type: 'string' },
-    title: { type: 'string' },
-    state: { type: 'string', enum: ['active', 'archived'] },
-    archiveBucket: ARCHIVE_BUCKET_SCHEMA,
-    taskDir: { type: 'string' },
-    readmePath: { type: 'string' },
-    files: {
-      type: 'array',
-      items: { type: 'string' },
-      description: 'Bounded breadth-first excerpt of durable files (depth <= 2, max 32 files).',
-    },
-    omittedFiles: {
-      type: 'integer',
-      description: 'Number of additional durable files omitted beyond files.',
-    },
-    omittedDirs: {
-      type: 'array',
-      items: { type: 'string' },
-      description: 'Non-empty subdirectories skipped by depth, VCS, or build/cache bounds.',
-    },
-    omittedDirsTruncated: {
-      type: 'boolean',
-      const: true,
-      description: 'True when more non-empty subdirectories were skipped beyond omittedDirs.',
-    },
-    hasPlaceholder: { type: 'boolean' },
-    scratchEntries: { type: 'integer' },
-  },
-}
-
-const SEARCH_MATCH_SCHEMA: JsonSchemaNode = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['file', 'line', 'preview'],
-  properties: {
-    file: { type: 'string' },
-    line: { type: 'integer' },
-    preview: { type: 'string' },
-  },
-}
-
-const SEARCH_RECORD_HIT_SCHEMA: JsonSchemaNode = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['name', 'title', 'state', 'taskDir', 'files', 'hasPlaceholder', 'scratchEntries', 'matches'],
-  properties: {
-    ...RECORD_SUMMARY_SCHEMA.properties,
-    matches: {
-      type: 'array',
-      items: SEARCH_MATCH_SCHEMA,
-      description: 'Up to 3 line-level excerpt matches for this record.',
-    },
-  },
-}
-
-const COUNTS_SCHEMA: JsonSchemaNode = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['active', 'archivedFormal', 'archivedDeadbeef'],
-  properties: {
-    active: { type: 'integer' },
-    archivedFormal: { type: 'integer' },
-    archivedDeadbeef: { type: 'integer' },
-  },
-}
-
-const OUTPUT_SCHEMA: JsonSchemaNode = {
+/** The shared result schemas plus this plugin's failure shape. */
+const OUTPUT_SCHEMA = {
   oneOf: [
-    {
-      type: 'object',
-      additionalProperties: false,
-      required: ['ok', 'action', 'workspace', 'contextDir', 'archiveDir', 'scope', 'includeDeadbeef', 'counts', 'total', 'offset', 'limit', 'records'],
-      properties: {
-        ok: { type: 'boolean', const: true },
-        action: { type: 'string', const: 'list' },
-        activeWarning: { type: 'string' },
-        workspace: { type: 'string' },
-        contextDir: { type: 'string' },
-        archiveDir: { type: 'string' },
-        scope: { type: 'string', enum: [...LIST_RECORDS_SCOPES] },
-        includeDeadbeef: { type: 'boolean' },
-        counts: COUNTS_SCHEMA,
-        total: { type: 'integer' },
-        offset: { type: 'integer' },
-        limit: { type: 'integer' },
-        nextOffset: { type: 'integer' },
-        records: { type: 'array', items: RECORD_SUMMARY_SCHEMA },
-      },
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      required: ['ok', 'action', 'workspace', 'contextDir', 'archiveDir', 'query', 'scope', 'includeDeadbeef', 'counts', 'total', 'offset', 'limit', 'records'],
-      properties: {
-        ok: { type: 'boolean', const: true },
-        action: { type: 'string', const: 'search' },
-        activeWarning: { type: 'string' },
-        workspace: { type: 'string' },
-        contextDir: { type: 'string' },
-        archiveDir: { type: 'string' },
-        query: { type: 'string' },
-        scope: { type: 'string', enum: [...LIST_RECORDS_SCOPES] },
-        includeDeadbeef: { type: 'boolean' },
-        counts: COUNTS_SCHEMA,
-        total: { type: 'integer' },
-        offset: { type: 'integer' },
-        limit: { type: 'integer' },
-        nextOffset: { type: 'integer' },
-        records: { type: 'array', items: SEARCH_RECORD_HIT_SCHEMA },
-      },
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      required: ['ok', 'action', 'workspace', 'contextDir', 'name', 'taskDir', 'readmePath', 'metadataPath', 'hasPlaceholder', 'dryRun'],
-      properties: {
-        ok: { type: 'boolean', const: true },
-        action: { type: 'string', const: 'create' },
-        activeWarning: { type: 'string' },
-        workspace: { type: 'string' },
-        contextDir: { type: 'string' },
-        name: { type: 'string' },
-        taskDir: { type: 'string' },
-        readmePath: { type: 'string' },
-        metadataPath: { type: 'string' },
-        hasPlaceholder: { type: 'boolean' },
-        dryRun: { type: 'boolean' },
-      },
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      required: ['ok', 'action', 'workspace', 'contextDir', 'name', 'taskDir', 'metadataPath', 'hadPlaceholder', 'dryRun'],
-      properties: {
-        ok: { type: 'boolean', const: true },
-        action: { type: 'string', const: 'establish' },
-        workspace: { type: 'string' },
-        contextDir: { type: 'string' },
-        name: { type: 'string' },
-        taskDir: { type: 'string' },
-        readmePath: { type: 'string' },
-        metadataPath: { type: 'string' },
-        hadPlaceholder: { type: 'boolean' },
-        dryRun: { type: 'boolean' },
-      },
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      required: [
-        'ok',
-        'action',
-        'workspace',
-        'contextDir',
-        'name',
-        'source',
-        'destination',
-        'bucket',
-        'establishedPlaceholder',
-        'forcedPlaceholder',
-        'droppedScratchEntries',
-        'externalReferences',
-        'dryRun',
-      ],
-      properties: {
-        ok: { type: 'boolean', const: true },
-        action: { type: 'string', const: 'archive' },
-        workspace: { type: 'string' },
-        contextDir: { type: 'string' },
-        name: { type: 'string' },
-        source: { type: 'string' },
-        destination: { type: 'string' },
-        bucket: ARCHIVE_BUCKET_SCHEMA,
-        establishedPlaceholder: { type: 'boolean' },
-        forcedPlaceholder: { type: 'boolean' },
-        droppedScratchEntries: { type: 'array', items: { type: 'string' } },
-        externalReferences: { type: 'array', items: EXTERNAL_REF_SCHEMA },
-        dryRun: { type: 'boolean' },
-      },
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      required: [
-        'ok',
-        'action',
-        'workspace',
-        'contextDir',
-        'name',
-        'source',
-        'destination',
-        'bucket',
-        'establishedPlaceholder',
-        'externalReferences',
-        'dryRun',
-      ],
-      properties: {
-        ok: { type: 'boolean', const: true },
-        action: { type: 'string', const: 'restore' },
-        activeWarning: { type: 'string' },
-        workspace: { type: 'string' },
-        contextDir: { type: 'string' },
-        name: { type: 'string' },
-        source: { type: 'string' },
-        destination: { type: 'string' },
-        bucket: ARCHIVE_BUCKET_SCHEMA,
-        establishedPlaceholder: { type: 'boolean' },
-        externalReferences: { type: 'array', items: EXTERNAL_REF_SCHEMA },
-        dryRun: { type: 'boolean' },
-      },
-    },
-    {
-      type: 'object',
-      additionalProperties: false,
-      required: ['ok', 'action', 'workspace', 'contextDir', 'duplicates', 'nonEmptyScratch', 'placeholders'],
-      properties: {
-        ok: { type: 'boolean', const: true },
-        action: { type: 'string', const: 'audit' },
-        workspace: { type: 'string' },
-        contextDir: { type: 'string' },
-        duplicates: {
-          type: 'array',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['name', 'taskDir', 'archiveDir'],
-            properties: {
-              name: { type: 'string' },
-              taskDir: { type: 'string' },
-              archiveDir: { type: 'string' },
-            },
-          },
-        },
-        nonEmptyScratch: {
-          type: 'array',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['name', 'scratchDir', 'entries'],
-            properties: {
-              name: { type: 'string' },
-              scratchDir: { type: 'string' },
-              entries: { type: 'array', items: { type: 'string' } },
-            },
-          },
-        },
-        placeholders: {
-          type: 'array',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['name', 'taskDir', 'assessment'],
-            properties: {
-              name: { type: 'string' },
-              taskDir: { type: 'string' },
-              assessment: {
-                type: 'object',
-                additionalProperties: false,
-                required: ['discardProtected', 'extraFiles', 'reasons'],
-                properties: {
-                  discardProtected: { type: 'boolean' },
-                  extraFiles: { type: 'array', items: { type: 'string' } },
-                  extraFilesTruncated: { type: 'boolean', const: true },
-                  reasons: { type: 'array', items: { type: 'string' } },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
+    ...CONTEXT_RECORDS_RESULT_SCHEMAS,
     {
       type: 'object',
       additionalProperties: false,
@@ -379,67 +91,45 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
       },
     },
   ],
-}
+} as unknown as JsonSchemaNode
 
 /** Build the root-agent `context_records` tool definition. */
 export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefinition {
-  async function checkMutationPolicy(params: {
-    readonly agent: Agent
-    readonly action: 'create' | 'establish' | 'archive' | 'restore'
-    readonly rootDir: string
-    readonly contextDir: string
-    readonly archiveRootDir?: string
-    readonly exec: ToolRunContext
-  }): Promise<ToolFailure | undefined> {
-    const policyService = deps.getSandboxPolicy()
-    if (policyService === undefined) return undefined
-
-    const policy = policyService.resolve({
-      session: params.agent.session,
-      ...(params.exec.parent !== undefined ? { parent: params.exec.parent.token } : {}),
+  /** Allow the write when the sandbox covers its directories, otherwise ask the user. Throws when refused. */
+  async function authorizeWrite(agent: Agent, exec: ToolRunContext, request: RecordWriteRequest): Promise<void> {
+    const policy = deps.getSandboxPolicy()?.resolve({
+      session: agent.session,
+      ...(exec.parent !== undefined ? { parent: exec.parent.token } : {}),
     })
-    if (policy.mode === 'danger-full-access') return undefined
-
-    const paths = resolveContextPaths({
-      rootDir: params.rootDir,
-      contextDir: params.contextDir,
-      archiveRootDir: params.archiveRootDir,
-    })
-    const touched = params.action === 'archive' || params.action === 'restore'
-      ? [paths.contextDirAbs, paths.archiveBaseAbs]
-      : [paths.contextDirAbs]
-
+    if (policy === undefined || policy.mode === 'danger-full-access') return
     if (policy.mode === 'workspace-write') {
       const writableRoots = [policy.workspaceRoot, ...(policy.additionalWritableRoots ?? [])]
-      if (touched.every(dir => isPathWithinRoots(dir, writableRoots))) return undefined
+      if (request.directories.every(directory => isPathWithinRoots(directory, writableRoots))) return
     }
 
+    const { action } = request
+    const targets = request.directories.join(', ')
     const approval = deps.getApproval()
-    const targetList = touched.join(', ')
     if (approval === undefined) {
-      return failure(
-        'sandbox-denied',
-        `Cannot ${params.action} context records under sandbox mode "${policy.mode}" for path(s): ${targetList}.`,
+      throw new ContextContinuationError(
+        'write-denied',
+        `Cannot ${action} context records under sandbox mode "${policy.mode}" for path(s): ${targets}.`,
       )
     }
-    const reason = `Allow context_records "${params.action}" under sandbox mode "${policy.mode}" touching: ${targetList}`
-    const zhReason = `允许 context_records 在沙箱模式 "${policy.mode}" 下执行 "${params.action}"（涉及目录：${targetList}）`
+    const reason = `Allow context_records "${action}" under sandbox mode "${policy.mode}" touching: ${targets}`
+    const zhReason = `允许 context_records 在沙箱模式 "${policy.mode}" 下执行 "${action}"（涉及目录：${targets}）`
     const outcome: ApprovalOutcome = await approval.request({
-      agent: params.agent,
+      agent,
       toolName: TOOL_NAME,
-      callId: params.exec.callId,
+      callId: exec.callId,
       reason,
       displayReason: { en: reason, zh: zhReason },
-      signal: params.exec.signal,
+      signal: exec.signal,
     })
-    params.exec.signal.throwIfAborted()
+    exec.signal.throwIfAborted()
     if (outcome !== 'allowed-once') {
-      return failure(
-        'sandbox-denied',
-        `Action "${params.action}" was not approved (${outcome}) for path(s): ${targetList}.`,
-      )
+      throw new ContextContinuationError('write-denied', `Action "${action}" was not approved (${outcome}) for path(s): ${targets}.`)
     }
-    return undefined
   }
 
   return {
@@ -453,17 +143,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
     isConcurrencySafe(raw: unknown): boolean {
       const parsed = parseContextRecordsArgs(raw, PARSE_OPTIONS)
       if (!parsed.ok) return true
-      switch (parsed.value.action) {
-        case 'list':
-        case 'search':
-        case 'audit':
-          return true
-        case 'create':
-        case 'establish':
-        case 'archive':
-        case 'restore':
-          return parsed.value.dryRun === true
-      }
+      return writeActionOf(parsed.value) === undefined
     },
     presentCall(raw: unknown) {
       const parsed = parseContextRecordsArgs(raw, PARSE_OPTIONS)
@@ -481,7 +161,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
     },
     async execute(raw: unknown, exec: ToolRunContext): Promise<ToolValue> {
       const parsed = parseContextRecordsArgs(raw, PARSE_OPTIONS)
-      if (!parsed.ok) return failure('invalid-arguments', parsed.message)
+      if (!parsed.ok) return failure(parsed.code, parsed.message)
 
       const agent = exec.agent
       if (agent === undefined) {
@@ -507,44 +187,16 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
         return failure('no-working-directory', 'No local working directory is available for this session.')
       }
 
-      const { workspace, ...args } = parsed.value
-      const isMutation = (
-        args.action === 'create'
-        || args.action === 'establish'
-        || args.action === 'archive'
-        || args.action === 'restore'
-      ) && args.dryRun !== true
-
       try {
-        // Locate once, so approval and execution cannot disagree about the workspace.
-        const rootDir = resolveWorkspaceRoot(sessionDir, workspace)
-        const effective = resolveEffectiveContextConfig({
-          rootDir,
-          global: { placeholderByDefault: deps.getPlaceholderByDefault?.() ?? false },
-        })
-        if (isMutation) {
-          const denied = await checkMutationPolicy({
-            agent,
-            action: args.action,
-            rootDir,
-            contextDir: effective.contextDir,
-            archiveRootDir: effective.archiveRootDir,
-            exec,
-          })
-          if (denied !== undefined) return denied
-        }
         return await createContextContinuationService({
-          rootDir,
-          lockRoot: true,
-          contextDir: effective.contextDir,
-          ...(effective.archiveRootDir !== undefined ? { archiveRootDir: effective.archiveRootDir } : {}),
-          placeholderByDefault: effective.placeholderByDefault,
-          requireTemplate: effective.requireTemplate,
-          opening: effective.opening,
-          ignoreWorkspaceConfig: true,
+          rootDir: sessionDir,
+          placeholderByDefault: deps.getPlaceholderByDefault?.() ?? false,
           activeWarningThreshold: deps.getActiveWarningThreshold(),
           surface: 'tool',
-        }).executeRecords(args, undefined, { signal: exec.signal })
+        }).executeRecords(parsed.value, undefined, {
+          signal: exec.signal,
+          authorizeWrite: request => authorizeWrite(agent, exec, request),
+        })
       } catch (error) {
         if (exec.signal.aborted) throw error
         const domainError = toContextContinuationError(error)

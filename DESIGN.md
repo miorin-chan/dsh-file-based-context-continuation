@@ -89,6 +89,8 @@
   系统提示词段改为要求模型转告用户，会话的其余部分照常运行。
 - 记录页面与工作区菜单不接受 `workspace`，只从会话或已登记工作区的目录查找。
   该目录由上级的 `.fbcc/` 管理时，菜单修改的也是上级的设置。
+- 旧目录仍有记录时，菜单拒绝更换目录或重置设置，并说明需要移动哪些目录。
+  规则与 `fbcc init` 相同，避免已有记录从列表中消失。
 - 宿主把记录目录以会话目录可用的写法（`contextPath`）返回给客户端，用于匹配回复中的链接。
   回复按钮与「当前对话引用」只识别这个目录，不识别会话用 `workspace` 访问的其他工作区。
 
@@ -105,6 +107,8 @@
 - 详情页仅展示一两句简介、一张结果图和原生设置面板，完整说明与限制放在 `README.md` / `README.zh.md`。
 - 本插件作为 DSH 薄适配层，目录校验、提示词模板展开、八语默认开场白、Markdown 链接解析与记录生命周期均复
   用共享包 [`@miorin/file-based-context-continuation`](../../packages/file-based-context-continuation/DESIGN.md)：
+  插件只保留 DSH 特有的部分，
+  清单与理由见其[「一个服务，三个入口」](../../packages/file-based-context-continuation/DESIGN.md#一个服务三个入口)。
   浏览器端仅调用零依赖的 `./core` 决定按钮显隐，宿主端提示词装配、
   `context_records` 工具与同源 owner 路由则委托 `./node` 的 `ContextContinuationService`、
   领域错误码（`ContextErrorCode` / `httpStatusForContextErrorCode`）与双模态渲染器 `formatContextResult`；
