@@ -48,11 +48,11 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TransportFetch } from '@miorin/dsh-http-bridge/client'
 import {
   DEFAULT_CONTEXT_DIR,
+  exceedsActiveThreshold,
   extractAssistantMarkdown,
   extractContextTargets,
   matchContextTargets,
 } from '@miorin/file-based-context-continuation/core'
-import { exceedsActiveThreshold } from '../lib/dsh.js'
 import { recordsKey, type WorkspaceConfigClient } from './workspace-menu.js'
 import type { createRecordsReading, Reading } from './reading.js'
 import {

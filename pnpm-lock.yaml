@@ -120,8 +120,8 @@ importers:
         specifier: 0.1.2
         version: 0.1.2(jsdom@26.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@miorin/file-based-context-continuation':
-        specifier: 0.1.2
-        version: 0.1.2
+        specifier: link:../../packages/file-based-context-continuation
+        version: link:../../packages/file-based-context-continuation
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
@@ -1051,10 +1051,6 @@ packages:
     engines: {node: '>=22.18.0'}
     peerDependencies:
       react: '>=19 <20'
-
-  '@miorin/file-based-context-continuation@0.1.2':
-    resolution: {integrity: sha512-Fc/8sMpnd+xheqj6ED9YbU1GQrH2rMHV89xdNq7RSXal39aM6a//PqhNPjLFZDA8BTRRuael7onPdxZWX0pbyw==}
-    engines: {node: '>=22.18.0'}
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -2311,8 +2307,6 @@ snapshots:
       - '@deepseek-ai/dsh-util-time'
       - '@deepseek-ai/dsh-working-directory'
       - '@deepseek-ai/dsh-workspace'
-
-  '@miorin/file-based-context-continuation@0.1.2': {}
 
   '@standard-schema/spec@1.1.0': {}
 

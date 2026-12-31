@@ -20,12 +20,12 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import z from '@deepseek-ai/schemastery'
 import { disableAutoSettingsForm, readVolatile } from '@miorin/dsh-plugin-knobs-ui/host'
 import {
+  DEFAULT_ACTIVE_WARNING_THRESHOLD,
   DEFAULT_CONFIG,
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
 import { createContextContinuationService } from '@miorin/file-based-context-continuation/node'
 import {
-  DEFAULT_ACTIVE_WARNING_THRESHOLD,
   ENTRY_ID,
   PROMPT_RETIREMENT,
   PROMPT_SECTION_NAME,

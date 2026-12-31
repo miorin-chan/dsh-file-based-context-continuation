@@ -34,6 +34,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { createLazyTransportFetch } from '@miorin/dsh-http-bridge/client'
 import {
+  DEFAULT_ACTIVE_WARNING_THRESHOLD,
   DEFAULT_CONFIG,
   DEFAULT_CONTEXT_DIR,
   extractAssistantMarkdown,
@@ -43,7 +44,7 @@ import {
 import { registerAtelier, workspaceScopeId } from '@miorin/dsh-atelier'
 import { createSnapshotCache } from '@miorin/dsh-atelier/cache'
 import {
-  DEFAULT_ACTIVE_WARNING_THRESHOLD, type PluginConfig,
+  type PluginConfig,
   ENTRY_ID, PACKAGE_NAME, SIDEBAR_TAB_KIND, SIDEBAR_TAB_ID, SIDEBAR_GUIDE_ID, SIDEBAR_GUIDE_ORDER, SIDEBAR_SHORTCUT_ID,
 } from '../lib/dsh.js'
 import { createRecordsReading } from './reading.js'

@@ -34,12 +34,13 @@ import {
   useKnobTextDraft,
 } from '@miorin/dsh-plugin-knobs-ui'
 import {
+  DEFAULT_ACTIVE_WARNING_THRESHOLD,
   DEFAULT_CONFIG,
   builtinPromptTemplate,
   normalizeTemplateConfig,
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
-import { DEFAULT_ACTIVE_WARNING_THRESHOLD, ENTRY_ID, PACKAGE_NAME, type PluginConfig } from '../lib/dsh.js'
+import { ENTRY_ID, PACKAGE_NAME, type PluginConfig } from '../lib/dsh.js'
 import { ContextIcon } from './icon.js'
 
 export interface SettingsInjected {

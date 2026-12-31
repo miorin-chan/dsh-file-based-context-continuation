@@ -366,6 +366,9 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     const rejectedOverride = await tool.execute({ action: 'list', contextDir: 'other' }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(rejectedOverride.ok, false)
     assert.equal(rejectedOverride.reason, 'invalid-arguments')
+    const rejectedRequireTemplate = await tool.execute({ action: 'create', slug: 'x', requireTemplate: false }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(rejectedRequireTemplate.ok, false)
+    assert.equal(rejectedRequireTemplate.reason, 'invalid-arguments')
     const rejectedCrossAction = await tool.execute({ action: 'list', dropScratch: true }, makeExec(host.agent)) as Record<string, unknown>
     assert.equal(rejectedCrossAction.ok, false)
     assert.equal(rejectedCrossAction.reason, 'invalid-arguments')

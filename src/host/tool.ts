@@ -15,7 +15,6 @@ import {
   CONTEXT_RECORDS_PARAMETERS_SCHEMA,
   CONTEXT_RECORDS_TOOL_DESCRIPTION,
   LIST_RECORDS_SCOPES,
-  countRecords,
   createContextContinuationService,
   formatContextResult,
   isPathWithinRoots,
@@ -25,7 +24,7 @@ import {
   toContextContinuationError,
   type ContextRecordsExecutionResult,
 } from '@miorin/file-based-context-continuation/node'
-import { TOOL_NAME, exceedsActiveThreshold } from '../lib/dsh.js'
+import { TOOL_NAME } from '../lib/dsh.js'
 
 /** Return true when `session` belongs to a delegated subagent. */
 export function isSubagentSession(session: unknown): boolean {
@@ -59,36 +58,7 @@ type ToolFailure = {
   readonly message: string
 }
 
-type ToolValue = (ContextRecordsExecutionResult & { readonly activeWarning?: string }) | ToolFailure
-
-async function withActiveWarning(
-  result: ContextRecordsExecutionResult,
-  threshold: number,
-  rootDir: string,
-  archiveRootDir: string | undefined,
-  signal: AbortSignal,
-): Promise<ToolValue> {
-  if (threshold === 0) return result
-  let active: number
-  if (result.action === 'list' || result.action === 'search') {
-    active = result.counts.active
-  } else if ((result.action === 'create' || result.action === 'restore') && !result.dryRun) {
-    // A failed advisory read must never turn a committed mutation into a failed tool call.
-    try {
-      const paths = resolveContextPaths({ rootDir, contextDir: result.contextDir, archiveRootDir })
-      active = (await countRecords(paths, signal)).active
-    } catch {
-      return result
-    }
-  } else return result
-  if (!exceedsActiveThreshold(active, threshold)) return result
-  return {
-    ...result,
-    activeWarning: `Warning: ${active} active context records exceed the threshold of ${threshold}. `
-      + 'If you have not mentioned this in this conversation, suggest archiving finished records. '
-      + 'This warning does not authorize archiving.',
-  }
-}
+type ToolValue = ContextRecordsExecutionResult | ToolFailure
 
 function failure(reason: string, message: string): ToolFailure {
   return { ok: false, reason, message }
@@ -101,8 +71,7 @@ function renderResult(_args: unknown, value: unknown): ContentBlock[] {
       : 'Context records call failed.'
     return [{ type: 'text', text: msg }]
   }
-  const text = formatContextResult(value as ContextRecordsExecutionResult).text
-  return [{ type: 'text', text: typeof value.activeWarning === 'string' ? `${value.activeWarning}\n${text}` : text }]
+  return [{ type: 'text', text: formatContextResult(value as ContextRecordsExecutionResult).text }]
 }
 
 const EXTERNAL_REF_SCHEMA: JsonSchemaNode = {
@@ -254,7 +223,7 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
     {
       type: 'object',
       additionalProperties: false,
-      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'hadPlaceholder', 'dryRun'],
+      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'metadataPath', 'hadPlaceholder', 'dryRun'],
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'establish' },
@@ -550,12 +519,17 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       }
 
       try {
-        const result = await createContextContinuationService({
+        return await createContextContinuationService({
           rootDir,
-          ...globalConfig,
+          contextDir: effective.contextDir,
+          ...(effective.archiveRootDir !== undefined ? { archiveRootDir: effective.archiveRootDir } : {}),
+          placeholderByDefault: effective.placeholderByDefault,
+          requireTemplate: effective.requireTemplate,
+          opening: effective.opening,
+          ignoreWorkspaceConfig: true,
+          activeWarningThreshold: deps.getActiveWarningThreshold(),
           surface: 'tool',
         }).executeRecords(args, undefined, { signal: exec.signal })
-        return withActiveWarning(result, deps.getActiveWarningThreshold(), rootDir, effective.archiveRootDir, exec.signal)
       } catch (error) {
         if (exec.signal.aborted) throw error
         const domainError = toContextContinuationError(error)
