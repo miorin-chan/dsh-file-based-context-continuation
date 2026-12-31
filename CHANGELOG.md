@@ -9,6 +9,8 @@
 - Use the nearest `.fbcc/` at or above the session folder in the tool, system prompt, record pages and workspace menu.
   Writing above the session folder asks for approval when the sandbox requires it.
 - Report a `.fbcc/` folder without `config.json` and how to restore it, instead of showing no records.
+- Report an invalid `config.json` with the reason, instead of ignoring it, and never overwrite it
+  when a single setting is changed.
 
 ## 0.1.2 — 2026-12-30
 

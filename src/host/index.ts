@@ -24,7 +24,7 @@ import {
   DEFAULT_CONFIG,
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
-import { createContextContinuationService, isContextContinuationError } from '@miorin/file-based-context-continuation/node'
+import { createContextContinuationService, toContextContinuationError } from '@miorin/file-based-context-continuation/node'
 import {
   ENTRY_ID,
   PROMPT_RETIREMENT,
@@ -113,8 +113,9 @@ export function apply(ctx: PluginContext, config?: HostConfig): void {
         return service.getPrompt().prompt
       } catch (error) {
         // A broken workspace stops only its records. The session keeps running and can tell the user why.
-        if (!isContextContinuationError(error)) throw error
-        return g.prompt.mode === 'disabled' ? '' : `Context records are unavailable; tell the user: ${error.message}`
+        return g.prompt.mode === 'disabled'
+          ? ''
+          : `Context records are unavailable; tell the user: ${toContextContinuationError(error).message}`
       }
     },
   }), `${ENTRY_ID}: system-prompt`)

@@ -397,27 +397,35 @@ test('tool, prompt and pages locate the same workspace, name it, and ask before 
   }
 })
 
-test('a workspace that lost config.json fails its tool and pages with the restore command while the prompt still renders', async t => {
+test('a missing or broken config.json fails the tool and pages with the reason while the prompt still renders', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-lost-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, '.fbcc', 'tasks'), { recursive: true })
   const prompt = makeVolatile<TemplateConfig>({ mode: 'builtin' })
-  const host = createMockHost({ sessionCwd: root })
+  const host = createMockHost({ sessionCwd: root, workspaces: { registered: root } })
   apply(host.ctx, { prompt: prompt.volatile })
   t.after(host.dispose)
-  const restore = /Run "fbcc init --contained"/
-
   const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
-  const value = await tool.execute({ action: 'list' }, makeExec(host.agent)) as Record<string, unknown>
-  assert.equal(value.reason, 'not-found')
-  assert.match(String(value.message), restore)
-  const page = await post(host.routes[0]!, { action: 'list', sessionId: 'session-1' })
-  assert.equal(page.status, 404)
-  assert.match(String(page.json.message), restore)
-
   const render = host.sections[0]!.text as (context: AssembleContext) => string
   const context = { session: { header: { origin: 'user', cwd: root } } } as AssembleContext
-  assert.match(render(context), restore)
+  const config = join(root, '.fbcc', 'config.json')
+  for (const [content, reason, status, message] of [
+    [undefined, 'not-found', 404, /Run "fbcc init --contained"/],
+    ['{not json', 'invalid-input', 400, /Cannot use .*config\.json: .*JSON/],
+  ] as const) {
+    if (content !== undefined) writeFileSync(config, content)
+    const value = await tool.execute({ action: 'list' }, makeExec(host.agent)) as Record<string, unknown>
+    assert.equal(value.reason, reason)
+    assert.match(String(value.message), message)
+    const page = await post(host.routes[0]!, { action: 'list', sessionId: 'session-1' })
+    assert.equal(page.status, status)
+    assert.match(String(page.json.message), message)
+    assert.match(render(context), message)
+  }
+  // Changing one setting must not replace the file the user still has to fix.
+  const set = await post(host.routes[0]!, { action: 'workspace-config-set', workspaceId: 'registered', patch: { requireTemplate: true } })
+  assert.equal(set.status, 400)
+  assert.equal(readFileSync(config, 'utf8'), '{not json')
   prompt.set({ mode: 'disabled' })
   assert.equal(render(context), '')
 })
