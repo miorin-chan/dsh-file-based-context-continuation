@@ -1,7 +1,7 @@
 /**
  * Root-agent `context_records` tool reusing the shared parser, schema, and
  * executor from `@miorin/file-based-context-continuation/node`, bound to the
- * workspace's `.fbcc/config.json` paths and DSH sandbox/approval policies.
+ * workspace located for each call and to DSH sandbox/approval policies.
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -21,6 +21,7 @@ import {
   parseContextRecordsArgs,
   resolveContextPaths,
   resolveEffectiveContextConfig,
+  resolveWorkspaceRoot,
   toContextContinuationError,
   type ContextRecordsExecutionResult,
 } from '@miorin/file-based-context-continuation/node'
@@ -51,6 +52,8 @@ export interface ContextRecordsToolDeps {
   readonly getSandboxPolicy: () => Pick<SandboxPolicyService, 'resolve'> | undefined
   readonly getApproval: () => Pick<ApprovalService, 'request'> | undefined
 }
+
+const PARSE_OPTIONS = { allowWorkspace: true } as const
 
 type ToolFailure = {
   readonly ok: false
@@ -165,11 +168,12 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
     {
       type: 'object',
       additionalProperties: false,
-      required: ['ok', 'action', 'contextDir', 'archiveDir', 'scope', 'includeDeadbeef', 'counts', 'total', 'offset', 'limit', 'records'],
+      required: ['ok', 'action', 'workspace', 'contextDir', 'archiveDir', 'scope', 'includeDeadbeef', 'counts', 'total', 'offset', 'limit', 'records'],
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'list' },
         activeWarning: { type: 'string' },
+        workspace: { type: 'string' },
         contextDir: { type: 'string' },
         archiveDir: { type: 'string' },
         scope: { type: 'string', enum: [...LIST_RECORDS_SCOPES] },
@@ -185,11 +189,12 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
     {
       type: 'object',
       additionalProperties: false,
-      required: ['ok', 'action', 'contextDir', 'archiveDir', 'query', 'scope', 'includeDeadbeef', 'counts', 'total', 'offset', 'limit', 'records'],
+      required: ['ok', 'action', 'workspace', 'contextDir', 'archiveDir', 'query', 'scope', 'includeDeadbeef', 'counts', 'total', 'offset', 'limit', 'records'],
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'search' },
         activeWarning: { type: 'string' },
+        workspace: { type: 'string' },
         contextDir: { type: 'string' },
         archiveDir: { type: 'string' },
         query: { type: 'string' },
@@ -206,11 +211,12 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
     {
       type: 'object',
       additionalProperties: false,
-      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'readmePath', 'metadataPath', 'hasPlaceholder', 'dryRun'],
+      required: ['ok', 'action', 'workspace', 'contextDir', 'name', 'taskDir', 'readmePath', 'metadataPath', 'hasPlaceholder', 'dryRun'],
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'create' },
         activeWarning: { type: 'string' },
+        workspace: { type: 'string' },
         contextDir: { type: 'string' },
         name: { type: 'string' },
         taskDir: { type: 'string' },
@@ -223,10 +229,11 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
     {
       type: 'object',
       additionalProperties: false,
-      required: ['ok', 'action', 'contextDir', 'name', 'taskDir', 'metadataPath', 'hadPlaceholder', 'dryRun'],
+      required: ['ok', 'action', 'workspace', 'contextDir', 'name', 'taskDir', 'metadataPath', 'hadPlaceholder', 'dryRun'],
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'establish' },
+        workspace: { type: 'string' },
         contextDir: { type: 'string' },
         name: { type: 'string' },
         taskDir: { type: 'string' },
@@ -242,6 +249,7 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
       required: [
         'ok',
         'action',
+        'workspace',
         'contextDir',
         'name',
         'source',
@@ -256,6 +264,7 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'archive' },
+        workspace: { type: 'string' },
         contextDir: { type: 'string' },
         name: { type: 'string' },
         source: { type: 'string' },
@@ -274,6 +283,7 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
       required: [
         'ok',
         'action',
+        'workspace',
         'contextDir',
         'name',
         'source',
@@ -287,6 +297,7 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'restore' },
         activeWarning: { type: 'string' },
+        workspace: { type: 'string' },
         contextDir: { type: 'string' },
         name: { type: 'string' },
         source: { type: 'string' },
@@ -300,10 +311,11 @@ const OUTPUT_SCHEMA: JsonSchemaNode = {
     {
       type: 'object',
       additionalProperties: false,
-      required: ['ok', 'action', 'contextDir', 'duplicates', 'nonEmptyScratch', 'placeholders'],
+      required: ['ok', 'action', 'workspace', 'contextDir', 'duplicates', 'nonEmptyScratch', 'placeholders'],
       properties: {
         ok: { type: 'boolean', const: true },
         action: { type: 'string', const: 'audit' },
+        workspace: { type: 'string' },
         contextDir: { type: 'string' },
         duplicates: {
           type: 'array',
@@ -439,7 +451,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       render: renderResult,
     },
     isConcurrencySafe(raw: unknown): boolean {
-      const parsed = parseContextRecordsArgs(raw)
+      const parsed = parseContextRecordsArgs(raw, PARSE_OPTIONS)
       if (!parsed.ok) return true
       switch (parsed.value.action) {
         case 'list':
@@ -454,20 +466,21 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       }
     },
     presentCall(raw: unknown) {
-      const parsed = parseContextRecordsArgs(raw)
+      const parsed = parseContextRecordsArgs(raw, PARSE_OPTIONS)
       if (!parsed.ok) return undefined
+      const where = parsed.value.workspace === undefined ? '' : ` (${parsed.value.workspace})`
       switch (parsed.value.action) {
-        case 'list': return { card: 'generic', title: 'List context records', kind: 'read' }
-        case 'search': return { card: 'generic', title: `Search context records: ${parsed.value.query}`, kind: 'read' }
-        case 'audit': return { card: 'generic', title: 'Audit context records', kind: 'read' }
-        case 'create': return { card: 'generic', title: `Create record: ${parsed.value.slug}`, kind: 'edit' }
-        case 'establish': return { card: 'generic', title: `Establish record: ${parsed.value.task}`, kind: 'edit' }
-        case 'archive': return { card: 'generic', title: `Archive record: ${parsed.value.task}`, kind: 'move' }
-        case 'restore': return { card: 'generic', title: `Restore record: ${parsed.value.task}`, kind: 'move' }
+        case 'list': return { card: 'generic', title: `List context records${where}`, kind: 'read' }
+        case 'search': return { card: 'generic', title: `Search context records${where}: ${parsed.value.query}`, kind: 'read' }
+        case 'audit': return { card: 'generic', title: `Audit context records${where}`, kind: 'read' }
+        case 'create': return { card: 'generic', title: `Create record${where}: ${parsed.value.slug}`, kind: 'edit' }
+        case 'establish': return { card: 'generic', title: `Establish record${where}: ${parsed.value.task}`, kind: 'edit' }
+        case 'archive': return { card: 'generic', title: `Archive record${where}: ${parsed.value.task}`, kind: 'move' }
+        case 'restore': return { card: 'generic', title: `Restore record${where}: ${parsed.value.task}`, kind: 'move' }
       }
     },
     async execute(raw: unknown, exec: ToolRunContext): Promise<ToolValue> {
-      const parsed = parseContextRecordsArgs(raw)
+      const parsed = parseContextRecordsArgs(raw, PARSE_OPTIONS)
       if (!parsed.ok) return failure('invalid-arguments', parsed.message)
 
       const agent = exec.agent
@@ -483,22 +496,18 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
         return failure('non-local-host', 'context_records only supports sessions running on the local host.')
       }
 
-      let rootDir: string | undefined
+      let sessionDir: string | undefined
       if (wd !== undefined) {
-        rootDir = await wd.ensure(agent, exec.signal)
+        sessionDir = await wd.ensure(agent, exec.signal)
         exec.signal.throwIfAborted()
       } else {
-        rootDir = agent.session.header.cwd
+        sessionDir = agent.session.header.cwd
       }
-      if (typeof rootDir !== 'string' || rootDir.trim() === '') {
+      if (typeof sessionDir !== 'string' || sessionDir.trim() === '') {
         return failure('no-working-directory', 'No local working directory is available for this session.')
       }
 
-      const globalConfig = {
-        placeholderByDefault: deps.getPlaceholderByDefault?.() ?? false,
-      }
-      const effective = resolveEffectiveContextConfig({ rootDir, global: globalConfig })
-      const args = parsed.value
+      const { workspace, ...args } = parsed.value
       const isMutation = (
         args.action === 'create'
         || args.action === 'establish'
@@ -506,21 +515,27 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
         || args.action === 'restore'
       ) && args.dryRun !== true
 
-      if (isMutation) {
-        const denied = await checkMutationPolicy({
-          agent,
-          action: args.action,
-          rootDir,
-          contextDir: effective.contextDir,
-          archiveRootDir: effective.archiveRootDir,
-          exec,
-        })
-        if (denied !== undefined) return denied
-      }
-
       try {
+        // Locate once, so approval and execution cannot disagree about the workspace.
+        const rootDir = resolveWorkspaceRoot(sessionDir, workspace)
+        const effective = resolveEffectiveContextConfig({
+          rootDir,
+          global: { placeholderByDefault: deps.getPlaceholderByDefault?.() ?? false },
+        })
+        if (isMutation) {
+          const denied = await checkMutationPolicy({
+            agent,
+            action: args.action,
+            rootDir,
+            contextDir: effective.contextDir,
+            archiveRootDir: effective.archiveRootDir,
+            exec,
+          })
+          if (denied !== undefined) return denied
+        }
         return await createContextContinuationService({
           rootDir,
+          lockRoot: true,
           contextDir: effective.contextDir,
           ...(effective.archiveRootDir !== undefined ? { archiveRootDir: effective.archiveRootDir } : {}),
           placeholderByDefault: effective.placeholderByDefault,

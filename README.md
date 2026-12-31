@@ -15,6 +15,8 @@ in [`@miorin/file-based-context-continuation`](../../packages/file-based-context
 - **Create a complete record in one call.** Pass Markdown as `body` to `context_records` with `action: "create"`.
   FBCC saves it verbatim in `tasks/YYYY-MM-DD-<slug>/README.md` and manages the title and stage in `.fbcc.json`.
   Omit `body` to use a template.
+- **Records follow the project.** The nearest `.fbcc/` at or above the session folder decides where records live.
+  The model can pass `workspace`, any path in another project, and every result names the workspace used.
 - **Root-local boundary only**: Prompt injection, `context_records`, the reply button,
   and the right-sidebar **Context records** view are all restricted strictly to root sessions
   on the local execution host (all subagents and remote hosts excluded).

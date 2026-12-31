@@ -914,7 +914,7 @@ interface RecordsProps {
   reading: ReturnType<typeof createRecordsReading>
   config: WorkspaceConfigClient
   toast: FbccToastStore
-  rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, effective: unknown): void
+  rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, contextPath: unknown): void
   getSessionContextDir?: (sessionId: SessionId) => string
   getActiveWarningThreshold: () => number
   subscribeConfig: (listener: () => void) => () => void
@@ -1823,7 +1823,7 @@ function SessionRecords(props: RecordsProps) {
   const sessionContextDir = useSyncExternalStore(
     props.subscribeConfig,
     () => props.view.workspace
-      ? (props.config.get(props.view.workspace.workspaceId)?.contextDir ?? DEFAULT_CONTEXT_DIR)
+      ? (props.config.contextPath(props.view.workspace.workspaceId) ?? DEFAULT_CONTEXT_DIR)
       : (props.getSessionContextDir?.(sessionId) ?? DEFAULT_CONTEXT_DIR),
   )
   const citedKey = useChat(snapshot => extractSessionCitedKey(snapshot, sessionContextDir, cwd))
@@ -1949,7 +1949,7 @@ function RecordsList({
       }
       const { contextDir, archiveRootDir } = effective
       const actualKey = recordsKey(rootDir, { contextDir, archiveRootDir })
-      if (sessionId && !sharesRoot) rememberSessionConfig(sessionId, cwd, effective)
+      if (sessionId && !sharesRoot) rememberSessionConfig(sessionId, cwd, data.contextPath)
       if (workspaceId && sharesRoot && actualKey !== config.recordsKey(workspaceId)) {
         void config.load(workspaceId, { fresh: true }).catch(() => undefined)
       }

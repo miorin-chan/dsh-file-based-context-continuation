@@ -346,6 +346,57 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
   }
 })
 
+test('tool, prompt and pages locate the same workspace, name it, and ask before writing outside the session folder', async t => {
+  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-locate-')))
+  t.after(() => rmSync(outer, { recursive: true, force: true }))
+  const nested = join(outer, 'apps', 'nested')
+  const below = join(outer, 'docs')
+  mkdirSync(join(nested, '.fbcc'), { recursive: true })
+  mkdirSync(join(outer, '.fbcc'))
+  mkdirSync(below)
+  writeFileSync(join(outer, '.fbcc', 'config.json'), '{}')
+  writeFileSync(join(nested, '.fbcc', 'config.json'), JSON.stringify({ contextDir: 'notes' }))
+  const open = (sessionCwd: string, approvalOutcome: 'allowed-once' | 'rejected') => {
+    const host = createMockHost({ sessionCwd, sandboxMode: 'workspace-write', approvalOutcome, workspaces: { registered: sessionCwd } })
+    apply(host.ctx, {})
+    t.after(host.dispose)
+    const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
+    const run = async (args: Record<string, unknown>) => {
+      assert.deepEqual(validateJsonSchemaValue(tool.parameters, args), [])
+      const value = await tool.execute(args, makeExec(host.agent)) as Record<string, unknown>
+      assert.deepEqual(validateJsonSchemaValue(tool.output!.schema, value), [])
+      return value
+    }
+    return { host, tool, run }
+  }
+
+  // From the top level, a path selects the nested workspace. It lies inside the sandbox, so nothing is asked.
+  const top = open(outer, 'rejected')
+  const create = { action: 'create', slug: 'inner', date: '2026-12-31', workspace: 'apps/nested' }
+  const created = await top.run(create)
+  assert.deepEqual([created.workspace, created.readmePath, top.host.approvalCalls.length], [nested, 'notes/2026-12-31-inner/README.md', 0])
+  assert.ok(existsSync(join(nested, 'notes/2026-12-31-inner/README.md')) && !existsSync(join(outer, 'tasks')))
+  assert.equal(top.tool.presentCall?.(create)?.title, 'Create record (apps/nested): inner')
+  assert.equal((await top.run({ action: 'list' })).workspace, outer)
+  assert.equal((await top.run({ ...create, workspace: 'apps/typo' })).reason, 'not-found')
+
+  // From a subfolder, the workspace above is used. Writing there leaves the sandbox and needs approval.
+  const denied = open(below, 'rejected')
+  assert.equal((await denied.run({ action: 'create', slug: 'up', date: '2026-12-31' })).reason, 'sandbox-denied')
+  assert.ok(denied.host.approvalReasons[0]?.includes(join(outer, 'tasks')) && !existsSync(join(outer, 'tasks')))
+  const allowed = open(below, 'allowed-once')
+  assert.equal((await allowed.run({ action: 'create', slug: 'up', date: '2026-12-31' })).workspace, outer)
+
+  const render = allowed.host.sections[0]!.text as (context: AssembleContext) => string
+  assert.ok(render({ session: { header: { origin: 'user', cwd: below } } } as AssembleContext).includes(`${outer}/tasks/`))
+  for (const target of [{ sessionId: 'session-1' }, { workspaceId: 'registered' }]) {
+    const page = await post(allowed.host.routes[0]!, { action: 'list', ...target })
+    assert.deepEqual([page.json.rootDir, page.json.contextPath], [outer, join(outer, 'tasks')])
+    assert.deepEqual((page.json.records as { name: string }[]).map(row => row.name), ['2026-12-31-up'])
+    assert.equal((await post(allowed.host.routes[0]!, { action: 'list', ...target, workspace: nested })).status, 400)
+  }
+})
+
 test('records owner route calls wd.ensure, upgrades bare dir paths to folder targets, and rejects invalid/excluded requests', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-host-route-'))
   try {

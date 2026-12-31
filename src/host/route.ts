@@ -16,6 +16,7 @@ import {
 } from '@miorin/file-based-context-continuation/core'
 import {
   ContextContinuationError,
+  contextPathFrom,
   createContextContinuationService,
   httpStatusForContextErrorCode,
   isPathWithinRoots,
@@ -24,6 +25,7 @@ import {
   readWorkspaceContextConfig,
   resolveContextPaths,
   resolveEffectiveContextConfig,
+  resolveWorkspaceRoot,
   toContextContinuationError,
   workspaceContextConfigPath,
   writeWorkspaceContextConfig,
@@ -105,7 +107,7 @@ function parseOperation(target: Target, args: Record<string, unknown>): Operatio
   return invalid('Unsupported action, arguments or target for context records.')
 }
 
-function resolveWorkspaceRoot(scope: Pick<Context, 'get'>, id: WorkspaceId): string | Response {
+function resolveRegisteredRoot(scope: Pick<Context, 'get'>, id: WorkspaceId): string | Response {
   const registry = scope.get('workspaceRegistry')
   if (!registry) return failure(409, 'unavailable', 'Workspace registry is unavailable.')
   const workspace = registry.get(id)
@@ -157,11 +159,13 @@ function assertLocal(path: string, rootDir: string) {
 }
 
 async function execute(
-  rootDir: string, operation: Operation, options: ContextRecordsRouteOptions, signal: AbortSignal,
+  directory: string, operation: Operation, options: ContextRecordsRouteOptions, signal: AbortSignal,
 ): Promise<Response> {
-  if (!isAbsolute(rootDir) || !statSync(rootDir, { throwIfNoEntry: false })?.isDirectory()) {
+  if (!isAbsolute(directory) || !statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
     return failure(409, 'no-working-directory', 'No local working directory is available.')
   }
+  // Same lookup as the tool, so the pages show the records that a session in this directory writes.
+  const rootDir = resolveWorkspaceRoot(directory)
   // Writes create a temporary sibling before renaming over the configuration file.
   const configPath = workspaceContextConfigPath(rootDir)
   assertLocal(dirname(configPath), rootDir)
@@ -176,7 +180,11 @@ async function execute(
     rootDir, global: options.getGlobalConfig(),
   })
   const effective = { ...settings, archiveRootDir }
-  const identity = { rootDir: realpathSync(rootDir), effective }
+  const identity = {
+    rootDir: realpathSync(rootDir),
+    effective,
+    contextPath: contextPathFrom(directory, rootDir, effective.contextDir),
+  }
   switch (operation.action) {
     case 'workspace-config-get':
     case 'workspace-config-set': return json({ ok: true, action, ...identity, workspaceConfig })
@@ -187,7 +195,7 @@ async function execute(
   assertLocal(paths.contextDirAbs, rootDir)
   assertLocal(paths.archiveBaseAbs, rootDir)
   if (operation.action === 'preview') return json(await previewRecord(paths, operation.task, signal, operation.file))
-  const service = createContextContinuationService({ rootDir, ...effective, ignoreWorkspaceConfig: true, surface: 'ui' })
+  const service = createContextContinuationService({ rootDir, lockRoot: true, ...effective, ignoreWorkspaceConfig: true, surface: 'ui' })
   if (operation.action === 'handoff') return json(service.prepareHandoff(operation.args))
   const result = await service.executeRecords(operation, undefined, { signal })
   return json(result.action === 'list' ? { ...result, ...identity } : result)
@@ -218,7 +226,7 @@ export function registerContextRecordsRoute(scope: Pick<Context, 'connection' | 
       if (operation instanceof Response) return operation
       try {
         const root = 'workspaceId' in target
-          ? resolveWorkspaceRoot(scope, target.workspaceId)
+          ? resolveRegisteredRoot(scope, target.workspaceId)
           : await resolveSessionRoot(scope, target.sessionId, signal, operation.action === 'handoff')
         signal.throwIfAborted()
         return typeof root === 'string' ? await execute(root, operation, options, signal) : root

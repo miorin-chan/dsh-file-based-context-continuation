@@ -547,7 +547,7 @@ test('workspace context menu toggles .fbcc/config.json flags, edits paths via mo
       })
     }
     if (body.action === 'workspace-config-get') {
-      return Response.json({ ok: true, action: 'workspace-config-get', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
+      return Response.json({ ok: true, action: 'workspace-config-get', workspaceConfig: wsConfig, contextPath: wsConfig.contextDir ?? 'tasks', effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
     }
     if (body.action === 'workspace-config-set') {
       if (failNextSet) {
@@ -564,7 +564,7 @@ test('workspace context menu toggles .fbcc/config.json flags, edits paths via mo
         }
         wsConfig = next
       }
-      return Response.json({ ok: true, action: 'workspace-config-set', workspaceConfig: wsConfig, effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
+      return Response.json({ ok: true, action: 'workspace-config-set', workspaceConfig: wsConfig, contextPath: wsConfig.contextDir ?? 'tasks', effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
     }
     return Response.json({
       ok: true,
@@ -746,7 +746,7 @@ test('client records requests prefer globalThis.__DSH_TRANSPORT__.fetch over glo
         ok: true,
         action: 'workspace-config-get',
         workspaceConfig: {},
-        effective: { contextDir: 'tasks', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
+        contextPath: 'tasks', effective: { contextDir: 'tasks', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
       })
     },
   }
@@ -882,7 +882,7 @@ test('context records view loads active first with tab counts, uses toast undo a
         archiveDir: 'archive/notes',
         scope,
         counts: computeCounts(),
-        effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true },
+        contextPath: 'notes', effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true },
         records: filtered,
       })
     }
@@ -940,7 +940,7 @@ test('context records view loads active first with tab counts, uses toast undo a
       })
     }
     if (body.action === 'workspace-config-get') {
-      return Response.json({ ok: true, action: 'workspace-config-get', rootDir: '/repo', workspaceConfig: { contextDir: 'notes' }, effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true, requireTemplate: false, opening: { mode: 'builtin' } } })
+      return Response.json({ ok: true, action: 'workspace-config-get', rootDir: '/repo', workspaceConfig: { contextDir: 'notes' }, contextPath: 'notes', effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true, requireTemplate: false, opening: { mode: 'builtin' } } })
     }
     return Response.json({ ok: false, reason: 'invalid' }, { status: 400 })
   }
@@ -1429,7 +1429,7 @@ test('workspace records preview markdown and companion files in master-detail pa
   }
 })
 
-test('standalone cwd session fetches session-config-get so reply button honors workspace contextDir', async () => {
+test('standalone session below its workspace fetches session-config-get so reply button matches links to its records', async () => {
   const container = document.getElementById('root')!
   let root: Root | undefined
   const routeCalls: Record<string, unknown>[] = []
@@ -1442,6 +1442,8 @@ test('standalone cwd session fetches session-config-get so reply button honors w
         ok: true,
         action: 'session-config-get',
         rootDir: '/standalone',
+        // The session runs in a subfolder, so the host spells the record folder absolutely.
+        contextPath: '/standalone/custom-notes',
         effective: { contextDir: 'custom-notes', archiveRootDir: 'archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
       })
     }
@@ -1450,11 +1452,11 @@ test('standalone cwd session fetches session-config-get so reply button honors w
   try {
     const client = createMockClient({ locale: 'en', form: createFakeForm().form })
     client.workspacesState.items = []
-    client.sessionsListState.byId['s-source'] = { id: 's-source', cwd: '/standalone', projectionValues: {} }
+    client.sessionsListState.byId['s-source'] = { id: 's-source', cwd: '/standalone/docs', projectionValues: {} }
     loadClientModule(fetchImpl).apply(client.ctx)
     const entry = client.registeredSlots.get('conversation.chat.assistant-actions')!
     const injected = (entry.options.inject as () => Record<string, unknown>)()
-    const chat = { nodes: new Map([['n1', { key: 'n1', kind: 'assistant-step', data: { finalNode: { messageId: 'm-1' }, blocks: [{ kind: 'text', text: '[README](custom-notes/2026-12-28-solo/README.md)' }] } }]]) }
+    const chat = { nodes: new Map([['n1', { key: 'n1', kind: 'assistant-step', data: { finalNode: { messageId: 'm-1' }, blocks: [{ kind: 'text', text: '[README](../custom-notes/2026-12-28-solo/README.md)' }] } }]]) }
     root = createRoot(container)
     await act(async () => {
       root!.render(React.createElement(entry.Component, {

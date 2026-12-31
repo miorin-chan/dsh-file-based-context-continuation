@@ -35,6 +35,8 @@ export interface WorkspaceConfigClient {
   readonly subscribe: (listener: () => void) => () => void
   readonly get: (workspaceId: string | undefined) => WorkspaceContextConfig | undefined
   readonly recordsKey: (workspaceId: string) => string | null
+  /** Record folder as links in this workspace's sessions spell it; absolute when a parent folder keeps the records. */
+  readonly contextPath: (workspaceId: string) => string | undefined
   readonly drop: (workspaceId: string) => void
   readonly load: (
     workspaceId: string,
@@ -76,6 +78,7 @@ export function createWorkspaceConfigClient(params: {
   const doFetch = createLazyTransportFetch(params.fetchImpl)
   const cache = new Map<string, WorkspaceContextConfig>()
   const keys = new Map<string, string>()
+  const contextPaths = new Map<string, string>()
   const inflight = new Map<string, Promise<WorkspaceContextConfig>>()
   const listeners = new Set<() => void>()
 
@@ -87,7 +90,10 @@ export function createWorkspaceConfigClient(params: {
     const parsed = parseWorkspaceContextConfig(data.workspaceConfig)
     const prev = cache.get(workspaceId)
     const key = typeof data.rootDir === 'string' ? recordsKey(data.rootDir, parsed) : undefined
-    if (!sameWorkspaceConfig(prev, parsed) || keys.get(workspaceId) !== key) {
+    const contextPath = typeof data.contextPath === 'string' ? data.contextPath : undefined
+    if (!sameWorkspaceConfig(prev, parsed) || keys.get(workspaceId) !== key || contextPaths.get(workspaceId) !== contextPath) {
+      if (contextPath !== undefined) contextPaths.set(workspaceId, contextPath)
+      else contextPaths.delete(workspaceId)
       if (key !== undefined) keys.set(workspaceId, key)
       else keys.delete(workspaceId)
       cache.set(workspaceId, parsed)
@@ -152,9 +158,11 @@ export function createWorkspaceConfigClient(params: {
     },
     get: workspaceId => (workspaceId !== undefined ? cache.get(workspaceId) : undefined),
     recordsKey: workspaceId => keys.get(workspaceId) ?? null,
+    contextPath: workspaceId => contextPaths.get(workspaceId),
     drop(workspaceId) {
       cache.delete(workspaceId)
       keys.delete(workspaceId)
+      contextPaths.delete(workspaceId)
       inflight.delete(workspaceId)
     },
     load,

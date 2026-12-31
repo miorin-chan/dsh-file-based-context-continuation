@@ -5,6 +5,9 @@
 - Read workspace settings from `.fbcc/config.json`.
   Move an existing `.dsh/context-continuation.json` there; the old path is no longer read.
 - Resetting a workspace to the global defaults keeps the file as `{}`.
+- Let `context_records` work in another project through `workspace`, any path in it, and report the workspace used.
+- Use the nearest `.fbcc/` at or above the session folder in the tool, system prompt, record pages and workspace menu.
+  Writing above the session folder asks for approval when the sandbox requires it.
 
 ## 0.1.2 — 2026-12-30
 

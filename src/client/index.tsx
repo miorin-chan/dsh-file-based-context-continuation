@@ -337,7 +337,7 @@ export function apply(owner: Context): void {
 
   let configForm: ConfigForm<PluginConfig> | undefined
   // Reply matching depends only on the record directory. The Host resolves the opening text on click.
-  const sessionConfigCache = new Map<string, { cwd: string | undefined; contextDir: string }>()
+  const sessionConfigCache = new Map<string, { cwd: string | undefined; contextPath: string }>()
   const sessionConfigInflight = new Map<string, string | undefined>()
   const configListeners = new Set<() => void>()
 
@@ -349,12 +349,12 @@ export function apply(owner: Context): void {
 
   let lastRefreshAt = 0
   const directory = (id: SessionId) => sessionWorkingDirectory(ctx.sessions.list.getSnapshot(), id)
-  function rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, value: unknown) {
+  function rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, contextPath: unknown) {
     if (actionLifetime.signal.aborted || directory(sessionId) !== cwd) return
-    if (!value || typeof value !== 'object' || !('contextDir' in value) || typeof value.contextDir !== 'string') return
+    if (typeof contextPath !== 'string') return
     const prev = sessionConfigCache.get(sessionId)
-    if (prev?.contextDir === value.contextDir && prev.cwd === cwd) return
-    sessionConfigCache.set(sessionId, { cwd, contextDir: value.contextDir })
+    if (prev?.contextPath === contextPath && prev.cwd === cwd) return
+    sessionConfigCache.set(sessionId, { cwd, contextPath })
     notifyConfig()
   }
 
@@ -370,7 +370,7 @@ export function apply(owner: Context): void {
       '',
     ).then((data) => {
       if (data.ok === true && (!sessionConfigCache.has(sessionId) || sessionConfigCache.get(sessionId)?.cwd !== cwd))
-        rememberSessionConfig(sessionId, cwd, data.effective)
+        rememberSessionConfig(sessionId, cwd, data.contextPath)
     }).catch(() => undefined).finally(() => {
       if (sessionConfigInflight.get(sessionId) === cwd) sessionConfigInflight.delete(sessionId)
     })
@@ -387,9 +387,9 @@ export function apply(owner: Context): void {
       return () => { configListeners.delete(listener) }
     },
     contextDir(workspaceId: WorkspaceId | undefined, sessionId: SessionId): string {
-      if (workspaceId !== undefined) return workspaceConfigClient.get(workspaceId)?.contextDir ?? DEFAULT_CONTEXT_DIR
+      if (workspaceId !== undefined) return workspaceConfigClient.contextPath(workspaceId) ?? DEFAULT_CONTEXT_DIR
       const entry = sessionConfigCache.get(sessionId)
-      return entry && entry.cwd === directory(sessionId) ? entry.contextDir : DEFAULT_CONTEXT_DIR
+      return entry && entry.cwd === directory(sessionId) ? entry.contextPath : DEFAULT_CONTEXT_DIR
     },
     ensureSessionConfig,
   }
