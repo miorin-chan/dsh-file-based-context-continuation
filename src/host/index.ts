@@ -24,7 +24,7 @@ import {
   DEFAULT_CONFIG,
   type TemplateConfig,
 } from '@miorin/file-based-context-continuation/core'
-import { createContextContinuationService } from '@miorin/file-based-context-continuation/node'
+import { createContextContinuationService, isContextContinuationError } from '@miorin/file-based-context-continuation/node'
 import {
   ENTRY_ID,
   PROMPT_RETIREMENT,
@@ -100,7 +100,7 @@ export function apply(ctx: PluginContext, config?: HostConfig): void {
       const rootDir = session !== undefined ? (wd?.get(session) ?? session.header?.cwd) : undefined
       const hasRoot = typeof rootDir === 'string' && rootDir.trim() !== ''
       const g = currentGlobalConfig()
-      return createContextContinuationService({
+      const service = createContextContinuationService({
         ...(hasRoot ? { rootDir } : {}),
         ignoreWorkspaceConfig: !hasRoot,
         lockRoot: !hasRoot,
@@ -108,7 +108,14 @@ export function apply(ctx: PluginContext, config?: HostConfig): void {
         prompt: g.prompt,
         opening: g.opening,
         surface: 'tool',
-      }).getPrompt().prompt
+      })
+      try {
+        return service.getPrompt().prompt
+      } catch (error) {
+        // A broken workspace stops only its records. The session keeps running and can tell the user why.
+        if (!isContextContinuationError(error)) throw error
+        return g.prompt.mode === 'disabled' ? '' : `Context records are unavailable; tell the user: ${error.message}`
+      }
     },
   }), `${ENTRY_ID}: system-prompt`)
 

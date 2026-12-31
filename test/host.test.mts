@@ -397,6 +397,31 @@ test('tool, prompt and pages locate the same workspace, name it, and ask before 
   }
 })
 
+test('a workspace that lost config.json fails its tool and pages with the restore command while the prompt still renders', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-lost-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, '.fbcc', 'tasks'), { recursive: true })
+  const prompt = makeVolatile<TemplateConfig>({ mode: 'builtin' })
+  const host = createMockHost({ sessionCwd: root })
+  apply(host.ctx, { prompt: prompt.volatile })
+  t.after(host.dispose)
+  const restore = /Run "fbcc init --contained"/
+
+  const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
+  const value = await tool.execute({ action: 'list' }, makeExec(host.agent)) as Record<string, unknown>
+  assert.equal(value.reason, 'not-found')
+  assert.match(String(value.message), restore)
+  const page = await post(host.routes[0]!, { action: 'list', sessionId: 'session-1' })
+  assert.equal(page.status, 404)
+  assert.match(String(page.json.message), restore)
+
+  const render = host.sections[0]!.text as (context: AssembleContext) => string
+  const context = { session: { header: { origin: 'user', cwd: root } } } as AssembleContext
+  assert.match(render(context), restore)
+  prompt.set({ mode: 'disabled' })
+  assert.equal(render(context), '')
+})
+
 test('records owner route calls wd.ensure, upgrades bare dir paths to folder targets, and rejects invalid/excluded requests', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-host-route-'))
   try {
@@ -608,10 +633,11 @@ test('records reject ambiguous scopes, cross-scope options and paths outside the
   }
   assert.equal(readFileSync(join(root, task, 'README.md'), 'utf8'), 'private')
   assert.ok(!existsSync(join(selected, 'archive')))
+  writeFileSync(join(root, 'config.json'), '{}')
   symlinkSync(root, join(selected, '.fbcc'), 'dir')
   const set = await post(route, { action: 'workspace-config-set', workspaceId, patch: { contextDir: 'new' } })
   assert.equal(set.json.reason, 'outside-context')
-  assert.ok(!existsSync(join(root, 'config.json')))
+  assert.equal(readFileSync(join(root, 'config.json'), 'utf8'), '{}')
 })
 
 test('workspace previews read bounded UTF-8 only from regular record READMEs, including discards', async t => {

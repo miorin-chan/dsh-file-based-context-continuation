@@ -8,6 +8,7 @@
 - Let `context_records` work in another project through `workspace`, any path in it, and report the workspace used.
 - Use the nearest `.fbcc/` at or above the session folder in the tool, system prompt, record pages and workspace menu.
   Writing above the session folder asks for approval when the sandbox requires it.
+- Report a `.fbcc/` folder without `config.json` and how to restore it, instead of showing no records.
 
 ## 0.1.2 — 2026-12-30
 
