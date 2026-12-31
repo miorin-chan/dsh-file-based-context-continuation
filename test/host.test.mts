@@ -215,8 +215,8 @@ test('global warning threshold accepts zero and rejects negative and fractional 
 test('context_records tool wires subagent/remote guards, live placeholderByDefault, output hints, and sandbox approvals', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-host-ws-'))
   try {
-    mkdirSync(join(root, '.dsh'), { recursive: true })
-    writeFileSync(join(root, '.dsh', 'context-continuation.json'), JSON.stringify({
+    mkdirSync(join(root, '.fbcc'), { recursive: true })
+    writeFileSync(join(root, '.fbcc', 'config.json'), JSON.stringify({
       contextDir: 'docs/context',
       archiveRootDir: 'custom-arc',
     }), 'utf8')
@@ -349,8 +349,8 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
 test('records owner route calls wd.ensure, upgrades bare dir paths to folder targets, and rejects invalid/excluded requests', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-host-route-'))
   try {
-    mkdirSync(join(root, '.dsh'), { recursive: true })
-    writeFileSync(join(root, '.dsh', 'context-continuation.json'), JSON.stringify({ contextDir: 'records' }), 'utf8')
+    mkdirSync(join(root, '.fbcc'), { recursive: true })
+    writeFileSync(join(root, '.fbcc', 'config.json'), JSON.stringify({ contextDir: 'records' }), 'utf8')
     const records = createContextContinuationService({ rootDir: root })
     await records.executeRecords({ action: 'create', slug: 'demo', date: '2026-12-24', title: 'Demo Record' })
 
@@ -557,10 +557,10 @@ test('records reject ambiguous scopes, cross-scope options and paths outside the
   }
   assert.equal(readFileSync(join(root, task, 'README.md'), 'utf8'), 'private')
   assert.ok(!existsSync(join(selected, 'archive')))
-  symlinkSync(root, join(selected, '.dsh'), 'dir')
+  symlinkSync(root, join(selected, '.fbcc'), 'dir')
   const set = await post(route, { action: 'workspace-config-set', workspaceId, patch: { contextDir: 'new' } })
   assert.equal(set.json.reason, 'outside-context')
-  assert.ok(!existsSync(join(root, 'context-continuation.json')))
+  assert.ok(!existsSync(join(root, 'config.json')))
 })
 
 test('workspace previews read bounded UTF-8 only from regular record READMEs, including discards', async t => {
@@ -668,12 +668,12 @@ test('read-only route fast-paths sessions.get + workingDirectory.get, returns co
   assert.equal(ensureCalls, 1)
 })
 
-test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, handoff opening, and route writes', async () => {
+test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, and route writes', async () => {
   const wsConfigured = mkdtempSync(join(tmpdir(), 'fbcc-host-wscfg-a-'))
   const wsPlain = mkdtempSync(join(tmpdir(), 'fbcc-host-wscfg-b-'))
   try {
-    mkdirSync(join(wsConfigured, '.dsh'), { recursive: true })
-    writeFileSync(join(wsConfigured, '.dsh', 'context-continuation.json'), JSON.stringify({
+    mkdirSync(join(wsConfigured, '.fbcc'), { recursive: true })
+    writeFileSync(join(wsConfigured, '.fbcc', 'config.json'), JSON.stringify({
       contextDir: 'ws-records',
       archiveRootDir: 'ws-archive',
       placeholderByDefault: true,
@@ -753,14 +753,14 @@ test('workspace .dsh/context-continuation.json scopes prompt, tool sandbox, hand
     assert.equal(setB.status, 200)
     assert.equal(host.emitted.length, emittedBefore + 1)
     assert.deepEqual(
-      JSON.parse(readFileSync(join(wsPlain, '.dsh', 'context-continuation.json'), 'utf8')),
+      JSON.parse(readFileSync(join(wsPlain, '.fbcc', 'config.json'), 'utf8')),
       { contextDir: 'notes', archiveRootDir: 'old', placeholderByDefault: true, requireTemplate: true },
     )
     assert.equal((setB.json.effective as { archiveRootDir: string }).archiveRootDir, 'old')
 
     const resetB = await post(route, { action: 'workspace-config-set', workspaceId: 'ws-b', reset: true })
     assert.equal(resetB.status, 200)
-    assert.equal(existsSync(join(wsPlain, '.dsh', 'context-continuation.json')), false)
+    assert.equal(readFileSync(join(wsPlain, '.fbcc', 'config.json'), 'utf8'), '{}\n')
     assert.equal(host.emitted.length, emittedBefore + 2)
   } finally {
     rmSync(wsConfigured, { recursive: true, force: true })

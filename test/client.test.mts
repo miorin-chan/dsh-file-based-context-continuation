@@ -525,7 +525,7 @@ test('settings panel persists typed TemplateConfig unions, tracks locale, and av
   }
 })
 
-test('workspace context menu toggles .dsh/context-continuation.json flags, edits paths via modal, resets to global, and updates reply action', async () => {
+test('workspace context menu toggles .fbcc/config.json flags, edits paths via modal, resets to global, and updates reply action', async () => {
   const container = document.getElementById('root')!
   let root: Root | undefined
   let overlayRoot: Root | undefined
@@ -649,6 +649,11 @@ test('workspace context menu toggles .dsh/context-continuation.json flags, edits
     // Live preview updates as valid relative archive root is entered.
     await act(async () => { setFieldValue(arcInput, 'old') })
     assert.ok(dialog.textContent?.includes('old/notes/'))
+    await act(async () => {
+      setFieldValue(ctxInput, '.fbcc/tasks')
+      setFieldValue(arcInput, '.fbcc/archive')
+    })
+    assert.ok(dialog.textContent?.includes('.fbcc/archive/tasks/'))
 
     // Rejects absolute paths, traversal, and overlapping context/archive folders without calling route.
     const callsBeforeInvalid = routeCalls.length

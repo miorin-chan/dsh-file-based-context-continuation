@@ -1,6 +1,6 @@
 /**
  * Native `Modal` overlay (`shell.overlay`) for editing per-workspace relative
- * `contextDir` and `archiveRootDir` overrides in `.dsh/context-continuation.json`.
+ * `contextDir` and `archiveRootDir` overrides in `.fbcc/config.json`.
  */
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
@@ -10,6 +10,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   DEFAULT_ARCHIVE_DIR,
   DEFAULT_CONTEXT_DIR,
+  composeArchiveRef,
   isArchiveInsideContextDir,
   isEmptyWorkspaceContextConfig,
   validateWorkspaceContextDir,
@@ -240,7 +241,7 @@ function WorkspacePathsDialog({
     if (isArchiveInsideContextDir(effectiveContextDir, effectiveArchiveRootDir)) {
       setContextError(null)
       setArchiveError(t('dirErrorOverlap', {
-        archiveDir: `${effectiveArchiveRootDir}/${effectiveContextDir}`,
+        archiveDir: composeArchiveRef(effectiveArchiveRootDir, effectiveContextDir),
         contextDir: effectiveContextDir,
       }))
       setSubmitError(null)
@@ -387,7 +388,7 @@ function WorkspacePathsDialog({
             onKeyDown={handleKeyDown}
           />
           <p className="dsh-fbcc-paths-hint" id={archiveHintId}>
-            {t('workspaceArchiveDirHint', { path: `${previewArchiveRoot}/${previewContextDir}` })}
+            {t('workspaceArchiveDirHint', { path: composeArchiveRef(previewArchiveRoot, previewContextDir) })}
           </p>
           {archiveError !== null && (
             <p className="dsh-fbcc-paths-error" id={archiveErrId} role="alert">

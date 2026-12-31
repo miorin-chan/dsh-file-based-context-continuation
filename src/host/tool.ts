@@ -1,7 +1,7 @@
 /**
  * Root-agent `context_records` tool reusing the shared parser, schema, and
  * executor from `@miorin/file-based-context-continuation/node`, bound to the
- * workspace's `.dsh/context-continuation.json` paths and DSH sandbox/approval policies.
+ * workspace's `.fbcc/config.json` paths and DSH sandbox/approval policies.
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'

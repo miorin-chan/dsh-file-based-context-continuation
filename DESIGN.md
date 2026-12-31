@@ -69,11 +69,11 @@
   详情页提供本机的左侧栏入口开关和全局默认设置（新建记录默认设为草稿、
   系统提示词与新对话开头，其中提示词与新对话开头以 `{ mode: 'builtin' | 'disabled' | 'custom', template? }`
 持久化），不再提供全局路径管理，所有全局字段随 live volatile `Config` 即时生效。
-侧栏工作区右键菜单「上下文接续」直接读写该工作区的 `.dsh/context-continuation.json`（只传 `workspaceId`，
+侧栏工作区右键菜单「上下文接续」直接读写该工作区的 `.fbcc/config.json`（只传 `workspaceId`，
 由宿主通过 `workspaceRegistry` 解析目录并触发 `system-prompt/change`），提供**管理记录**（定位到该工作区的全局标签）、
 **设置路径…**（挂载于 `shell.overlay` 的原生 `Modal`，编辑相对 `contextDir` 与 `archiveRootDir`，
 拒绝绝对路径、`..` 与活跃/归档目录重叠，留空回退默认 `tasks` / `archive`）、
-切换「新建记录默认设为草稿」「要求存在记录模板」及「使用全局默认」（清空时删除文件）；
+切换「新建记录默认设为草稿」「要求存在记录模板」及「使用全局默认」（清空后文件保留为 `{}`）；
 窗口聚焦时对已缓存工作区做节流刷新，独立 `cwd` 会话按 `session-config-get` 读取目录覆盖，
 避免外部改动配置文件后接续按钮失步。
 规则边界与优先级见[共享包 `DESIGN.md`](../../packages/file-based-context-continuation/DESIGN.md#核心不变量)。
@@ -100,9 +100,9 @@
 
 - 默认配置下启用插件，根会话系统提示词包含 `tasks/` 记录与结尾引用要求，根会话可见 `context_records` 工具；
   子智能体会话不包含该段提示词也不可见/不可调用该工具。
-- `context_records` 在默认 `tasks` 或工作区 `.dsh/context-continuation.json` 配置的相对 `contextDir`（含
-  嵌套 `docs/context`）与 `archiveRootDir` 下均能完成 `list`、`search`、`create`、`establish`、`archive`、
-  `restore` 与 `audit`，并在 `read-only` 下触发审批门控、拒绝非本地执行宿主。
+- `context_records` 在默认 `tasks` 或工作区 `.fbcc/config.json` 配置的相对 `contextDir`（含嵌套 `docs/context`）与
+  `archiveRootDir` 下均能完成 `list`、`search`、`create`、`establish`、`archive`、`restore` 与 `audit`，
+  并在 `read-only` 下触发审批门控、拒绝非本地执行宿主。
 - 工作区没有会话时，右键**管理记录**可直接浏览、搜索、预览、归档与恢复，全程不创建会话。
   选择接续只在选定工作区创建草稿，即使按住 `⌥`/`Alt` 也不归档其他会话。
 - 右栏置顶当前对话引用过的记录，两端单击整行均弹出同一原生概要弹窗（状态标签、README 短摘要与伴生文件入口），

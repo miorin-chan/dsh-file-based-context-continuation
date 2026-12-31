@@ -72,11 +72,12 @@ You can also change these global defaults without restarting.
 | Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. With drafts enabled, non-empty custom prompts without `{{lifecycle}}` receive the draft instructions at the end. Leave blank to pause prompt injection while keeping the reply action and Context records view. |
 | New chat opening | Active UI language default | Prefilled after `@file` / `@folder/` chips and supports `{{dir}}`. Leave blank to prefill path references only; reset to track the interface language again. |
 
-- **Workspace-level `.dsh/context-continuation.json` menu**: Right-click a sidebar workspace
-  and open **Context continuation** to jump to **Manage records**, open **Set paths…** (relative `contextDir`
-  and `archiveRootDir` with non-overlap validation; blank resets to `tasks` / `archive`),
-  toggle **Start new records as drafts**, **Require record template**,
-  or reset to **Use global default** (removing the file when empty).
+- **Workspace-level `.fbcc/config.json` menu**: Right-click a sidebar workspace and open **Context continuation**
+  to jump to **Manage records**, open **Set paths…** (relative `contextDir` and `archiveRootDir`
+  with non-overlap validation; blank resets to `tasks` / `archive`), toggle **Start new records as drafts**,
+  **Require record template**, or reset to **Use global default** (the file stays as `{}`,
+  so other hosts still see the workspace as enabled).
+  To keep everything out of the top level, set the paths to `.fbcc/tasks` and `.fbcc/archive`.
   Details and precedence rules live in the shared package design doc.
 
 ## Limitations

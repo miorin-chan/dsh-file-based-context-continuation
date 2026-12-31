@@ -1,5 +1,5 @@
 /**
- * Workspace-level `.dsh/context-continuation.json` client cache and sidebar
+ * Workspace-level `.fbcc/config.json` client cache and sidebar
  * Workspace right-click submenu (`workspace.context-continuation`).
  *
  * Uses the owner-authenticated `RECORDS_API_PATH` with `workspaceId` only (the
@@ -30,7 +30,7 @@ import { namespace } from './locales.js'
 const MENU_ORDER = 260
 const ICON_KEY = `${ENTRY_ID}.menu`
 
-/** Client-side cache of `.dsh/context-continuation.json` keyed by `workspaceId`. */
+/** Client-side cache of `.fbcc/config.json` keyed by `workspaceId`. */
 export interface WorkspaceConfigClient {
   readonly subscribe: (listener: () => void) => () => void
   readonly get: (workspaceId: string | undefined) => WorkspaceContextConfig | undefined

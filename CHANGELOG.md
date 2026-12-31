@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Read workspace settings from `.fbcc/config.json`.
+  Move an existing `.dsh/context-continuation.json` there; the old path is no longer read.
+- Resetting a workspace to the global defaults keeps the file as `{}`.
+
 ## 0.1.2 — 2026-12-30
 
 - Create records from complete Markdown, confirm before discarding drafts and warn when too many records are active.
