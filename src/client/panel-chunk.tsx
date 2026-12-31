@@ -884,6 +884,8 @@ export interface Listing {
   rootDir: string
   contextDir: string
   archiveRootDir: string
+  enabled: boolean
+  inherited: boolean
   counts: RecordCounts
   active?: readonly RecordRow[]
   archived?: readonly RecordRow[]
@@ -897,6 +899,7 @@ interface RecordsProps {
   toast: FbccToastStore
   rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, contextPath: unknown): void
   getSessionContextDir?: (sessionId: SessionId) => string
+  ensureSessionConfig?: (sessionId: SessionId) => void
   getActiveWarningThreshold: () => number
   subscribeConfig: (listener: () => void) => () => void
   signal: AbortSignal
@@ -1792,11 +1795,19 @@ function SessionRecords(props: RecordsProps) {
   const host = useProjection('workingDirectoryHost')
   const archived = useWorkspaces(state => state.archivedSessionIds.includes(sessionId))
   const canArchive = useAccess('workspace/archiveSession') && !archived
-  const cwd = useSessions(list => sessionWorkingDirectory(list, sessionId))
+  const workspace = props.view.workspace
+  const cwd = useSessions(list => sessionWorkingDirectory(list, sessionId, workspace?.path))
+  const sharesWorkspaceRoot = workspace != null && cwd === workspace.path
+  const { ensureSessionConfig } = props
+  useEffect(() => {
+    if (subagent === null && host == null && !sharesWorkspaceRoot) {
+      ensureSessionConfig?.(sessionId)
+    }
+  }, [subagent, host, sharesWorkspaceRoot, ensureSessionConfig, sessionId, cwd])
   const sessionContextDir = useSyncExternalStore(
     props.subscribeConfig,
-    () => props.view.workspace
-      ? (props.config.contextPath(props.view.workspace.workspaceId) ?? DEFAULT_CONTEXT_DIR)
+    () => (sharesWorkspaceRoot && workspace != null)
+      ? (props.config.contextPath(workspace.workspaceId) ?? DEFAULT_CONTEXT_DIR)
       : (props.getSessionContextDir?.(sessionId) ?? DEFAULT_CONTEXT_DIR),
   )
   const citedKey = useChat(snapshot => extractSessionCitedKey(snapshot, sessionContextDir, cwd))
@@ -1939,6 +1950,8 @@ function RecordsList({
           rootDir,
           contextDir,
           archiveRootDir,
+          enabled: data.enabled === true,
+          inherited: data.inherited === true,
           counts,
           active: targetScope === 'active' ? loadedRows : (clearOther || !sameKey ? undefined : prev.active),
           archived: targetScope === 'archived' ? loadedRows : (clearOther || !sameKey ? undefined : prev.archived),
@@ -2075,6 +2088,24 @@ function RecordsList({
         text: err instanceof Error ? err.message : t('sidebarMutationFailed'),
         tone: 'error',
       })
+    }
+  }
+
+  async function runEnableWorkspace() {
+    if (isBusy || workspaceId === undefined) return
+    setBusy(true)
+    try {
+      await config.enable(workspaceId)
+      cache.invalidate(scopeId, key)
+      toast.show({ text: t('workspaceMenuEnabled'), tone: 'success' })
+    } catch (err) {
+      if (signal.aborted) return
+      toast.show({
+        text: err instanceof Error && err.message.trim() !== '' ? err.message : t('workspaceMenuFailed'),
+        tone: 'error',
+      })
+    } finally {
+      if (mountedRef.current) setBusy(false)
     }
   }
 
@@ -2309,6 +2340,24 @@ function RecordsList({
               onChange={value => update({ includeDeadbeef: value })}
               label={t('sidebarIncludeDeadbeef')}
             />
+          )}
+
+          {loaded && listing !== undefined && !listing.enabled && workspaceId !== undefined && sharesRoot && (
+            <div className="dsh-fbcc-notice" data-dsh-fbcc-disabled-notice="" role="status">
+              <div className="dsh-fbcc-notice-head">
+                <span className="dsh-fbcc-notice-text">{t('panelNotEnabledNotice')}</span>
+                <span className="dsh-fbcc-notice-controls">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isBusy}
+                    onClick={() => { void runEnableWorkspace() }}
+                  >
+                    {t('workspaceMenuEnable')}
+                  </Button>
+                </span>
+              </div>
+            </div>
           )}
 
           {exceedsActiveThreshold(activeCount, threshold) && (

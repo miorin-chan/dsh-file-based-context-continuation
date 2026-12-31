@@ -130,47 +130,60 @@ const makeExec = (agent: unknown): ToolRunContext => ({
   signal: new AbortController().signal, token: Symbol('exec'), deferContext() {}, concludeTurn() {},
 }) as unknown as ToolRunContext
 
-test('Host Config omits contextDir, enforces typed TemplateConfig unions, skips subagents, dedups volatile updates, and cleans up', () => {
-  assert.equal(name, 'dsh-file-based-context-continuation')
-  assert.deepEqual(inject, ['systemPrompt'])
-  assert.equal('contextDir' in Config({}), false)
-  assert.deepEqual(Config({}).prompt.get(), { mode: 'builtin' })
-  assert.deepEqual(Config({ opening: { mode: 'disabled' } }).opening.get(), { mode: 'disabled' })
-  assert.deepEqual(Config({ prompt: { mode: 'custom', template: 'Rule {{dir}}' } }).prompt.get(), { mode: 'custom', template: 'Rule {{dir}}' })
-  assert.throws(() => Config({ prompt: { mode: 'custom' } as never }))
-  assert.throws(() => Config({ prompt: { mode: 'custom', template: '   ' } as never }))
+test('Host Config omits contextDir, enforces typed TemplateConfig unions, skips uninitialized and subagents, dedups volatile updates, and cleans up', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-prompt-')))
+  const plain = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-plain-')))
+  try {
+    mkdirSync(join(root, '.fbcc'), { recursive: true })
+    writeFileSync(join(root, '.fbcc', 'config.json'), '{}', 'utf8')
+    assert.equal(name, 'dsh-file-based-context-continuation')
+    assert.deepEqual(inject, ['systemPrompt'])
+    assert.equal('contextDir' in Config({}), false)
+    assert.deepEqual(Config({}).prompt.get(), { mode: 'builtin' })
+    assert.deepEqual(Config({ opening: { mode: 'disabled' } }).opening.get(), { mode: 'disabled' })
+    assert.deepEqual(Config({ prompt: { mode: 'custom', template: 'Rule {{dir}}' } }).prompt.get(), { mode: 'custom', template: 'Rule {{dir}}' })
+    assert.throws(() => Config({ prompt: { mode: 'custom' } as never }))
+    assert.throws(() => Config({ prompt: { mode: 'custom', template: '   ' } as never }))
 
-  const placeholderFlag = makeVolatile(false)
-  const prompt = makeVolatile<TemplateConfig>({ mode: 'builtin' })
-  const host = createMockHost()
-  apply(host.ctx, { placeholderByDefault: placeholderFlag.volatile, prompt: prompt.volatile, opening: makeVolatile<TemplateConfig>({ mode: 'builtin' }).volatile })
+    const placeholderFlag = makeVolatile(false)
+    const prompt = makeVolatile<TemplateConfig>({ mode: 'builtin' })
+    const host = createMockHost()
+    apply(host.ctx, { placeholderByDefault: placeholderFlag.volatile, prompt: prompt.volatile, opening: makeVolatile<TemplateConfig>({ mode: 'builtin' }).volatile })
 
-  assert.deepEqual(host.autoConfigured, [{ auto: false }])
-  const section = host.sections[0]!
-  assert.ok(section.name === PROMPT_SECTION_NAME && section.order === 9050 && section.interpolate === false && section.retirement === PROMPT_RETIREMENT)
+    assert.deepEqual(host.autoConfigured, [{ auto: false }])
+    const section = host.sections[0]!
+    assert.ok(section.name === PROMPT_SECTION_NAME && section.order === 9050 && section.interpolate === false && section.retirement === PROMPT_RETIREMENT)
 
-  const render = section.text as (context: AssembleContext) => string
-  assert.ok(render({ session: { header: { origin: 'user' } } } as AssembleContext).includes('tasks/'))
-  assert.equal(render({ session: { header: { origin: 'subagent' } } } as AssembleContext), '')
+    const render = section.text as (context: AssembleContext) => string
+    assert.equal(render({}), '')
+    assert.equal(render({ session: { header: { origin: 'user' } } } as AssembleContext), '')
+    assert.equal(render({ session: { header: { origin: 'user', cwd: plain } } } as AssembleContext), '')
+    const optedIn = { session: { header: { origin: 'user', cwd: root } } } as AssembleContext
+    assert.ok(render(optedIn).includes('tasks/'))
+    assert.equal(render({ session: { header: { origin: 'subagent', cwd: root } } } as AssembleContext), '')
 
-  host.fire('loader/volatile-update')
-  assert.deepEqual(host.emitted, [])
+    host.fire('loader/volatile-update')
+    assert.deepEqual(host.emitted, [])
 
-  placeholderFlag.set(true)
-  host.fire('loader/volatile-update')
-  assert.equal(host.emitted.length, 1)
-  assert.equal(render({}), resolvePromptText({ contextDir: 'tasks', placeholderByDefault: true }))
+    placeholderFlag.set(true)
+    host.fire('loader/volatile-update')
+    assert.equal(host.emitted.length, 1)
+    assert.equal(render(optedIn), resolvePromptText({ contextDir: 'tasks', placeholderByDefault: true }))
 
-  prompt.set({ mode: 'custom', template: 'Custom rule for {{dir}}/' })
-  host.fire('loader/volatile-update')
-  assert.equal(render({}), resolvePromptText({ contextDir: 'tasks', placeholderByDefault: true, prompt: prompt.volatile.get() }))
+    prompt.set({ mode: 'custom', template: 'Custom rule for {{dir}}/' })
+    host.fire('loader/volatile-update')
+    assert.equal(render(optedIn), resolvePromptText({ contextDir: 'tasks', placeholderByDefault: true, prompt: prompt.volatile.get() }))
 
-  prompt.set({ mode: 'disabled' })
-  host.fire('loader/volatile-update')
-  assert.equal(render({}), '')
+    prompt.set({ mode: 'disabled' })
+    host.fire('loader/volatile-update')
+    assert.equal(render(optedIn), '')
 
-  host.dispose()
-  assert.equal(host.sections.length, 0)
+    host.dispose()
+    assert.equal(host.sections.length, 0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(plain, { recursive: true, force: true })
+  }
 })
 
 test('active record warning uses the live global threshold and whole directory, including placeholders', async t => {
@@ -423,10 +436,16 @@ test('the tool returns exactly what the shared service returns, and settings fol
     assert.deepEqual(relative(await tool.execute(args, makeExec(host.agent)), roots.tool), relative(expected, roots.service), args.action)
   }
 
+  const uninit = await post(host.routes[0]!, { action: 'workspace-config-set', workspaceId: 'registered', patch: { archiveRootDir: 'old' } })
+  assert.deepEqual([uninit.status, uninit.json.reason], [404, 'not-found'])
+  assert.ok(!existsSync(join(roots.tool, '.fbcc')))
+  const enabled = await post(host.routes[0]!, { action: 'workspace-enable', workspaceId: 'registered' })
+  assert.equal(enabled.status, 200)
+  assert.equal(enabled.json.enabled, true)
+  assert.equal(enabled.json.inherited, false)
   const moved = await post(host.routes[0]!, { action: 'workspace-config-set', workspaceId: 'registered', patch: { archiveRootDir: 'old' } })
   assert.deepEqual([moved.status, moved.json.reason], [409, 'already-exists'])
   assert.match(String(moved.json.message), /Move archive\/tasks\/ \(1 archived\) to old\/tasks\//)
-  assert.ok(!existsSync(join(roots.tool, '.fbcc')))
 })
 
 test('a missing or broken config.json fails the tool and pages with the reason while the prompt still renders', async t => {
@@ -614,12 +633,19 @@ test('workspace records use the selected environment without resolving an agent,
   const task = 'notes/2026-12-28-demo'
   const records = createContextContinuationService({ rootDir: root, contextDir: 'notes' })
   await records.executeRecords({ action: 'create', slug: 'demo', date: '2026-12-28', body: '# Demo' })
+  const enabled = await run('workspace-enable')
+  assert.equal(enabled.status, 200)
   const changed = await run('workspace-config-set', { patch: { contextDir: 'notes', archiveRootDir: 'past' } })
   assert.equal(changed.json.rootDir, realpathSync(root))
   const config = await run('workspace-config-get')
   const listed = await run('list', { scope: 'all', includeDeadbeef: true })
   assert.equal(config.json.rootDir, changed.json.rootDir)
+  assert.equal(config.json.localRootDir, realpathSync(root))
+  assert.equal(config.json.enabled, true)
+  assert.equal(config.json.inherited, false)
   assert.equal(listed.json.rootDir, changed.json.rootDir)
+  assert.equal(listed.json.enabled, true)
+  assert.equal(listed.json.inherited, false)
   assert.deepEqual(listed.json.effective, config.json.effective)
   assert.deepEqual((listed.json.records as { taskDir: string }[]).map(row => row.taskDir), [task])
   const preview = await run('preview', { task })
@@ -811,9 +837,9 @@ test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, 
     const render = host.sections[0]!.text as (context: AssembleContext) => string
     const promptA = render({ session: { header: { origin: 'user', cwd: wsConfigured } } } as AssembleContext)
     assert.equal(promptA, resolvePromptText({ contextDir: 'ws-records', placeholderByDefault: true }))
-    // Mock workingDirectory.host returns undefined; verify plain workspace gets global defaults.
+    // Uninitialized workspaces return an empty system prompt until explicitly enabled.
     const promptB = render({ session: { header: { origin: 'user', cwd: wsPlain } } } as AssembleContext)
-    assert.equal(promptB, resolvePromptText({ contextDir: 'tasks', placeholderByDefault: false }))
+    assert.equal(promptB, '')
 
     const remoteHost = createMockHost({ sessionCwd: wsConfigured, remoteHost: { id: 'ssh-1', cwd: '/remote' } })
     apply(remoteHost.ctx, {})
@@ -856,21 +882,36 @@ test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, 
     assert.equal((getA.json.effective as { archiveRootDir: string }).archiveRootDir, 'ws-archive')
     for (const patch of [
       { prompt: { mode: 'disabled' } }, { contextDir: '/abs' }, { archiveRootDir: '/abs' },
-      { contextDir: 'notes', archiveRootDir: 'notes/old' }, { contextDir: 'archive' },
     ]) {
       assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: 'ws-b', patch })).status, 400)
     }
 
-    // Changing folders is refused while the old one holds records.
+    // Changing folders is refused while the old one holds records, and setting config requires enabling first.
     rmSync(join(wsPlain, 'tasks'), { recursive: true })
     const emittedBefore = host.emitted.length
+    assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: 'ws-b', patch: { requireTemplate: true } })).status, 404)
+    assert.equal((await post(route, { action: 'workspace-enable', workspaceId: 'ws-b', contained: 'yes' })).status, 400)
+    assert.equal((await post(route, { action: 'workspace-enable', sessionId: 'session-1' })).status, 400)
+    assert.equal((await post(route, { action: 'workspace-disable', sessionId: 'session-1' })).status, 400)
+    assert.equal((await post(route, { action: 'workspace-disable', workspaceId: 'ws-b', extra: true })).status, 400)
+    const enabledB = await post(route, { action: 'workspace-enable', workspaceId: 'ws-b' })
+    assert.equal(enabledB.status, 200)
+    assert.equal(enabledB.json.enabled, true)
+    assert.equal(enabledB.json.inherited, false)
+    assert.equal(host.emitted.length, emittedBefore + 1)
+    assert.equal(render({ session: { header: { origin: 'user', cwd: wsPlain } } } as AssembleContext), resolvePromptText({ contextDir: 'tasks', placeholderByDefault: false }))
+    for (const patch of [
+      { contextDir: 'notes', archiveRootDir: 'notes/old' }, { contextDir: 'archive' },
+    ]) {
+      assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: 'ws-b', patch })).status, 400)
+    }
     const setB = await post(route, {
       action: 'workspace-config-set',
       workspaceId: 'ws-b',
       patch: { contextDir: 'notes', archiveRootDir: 'old', placeholderByDefault: true, requireTemplate: true },
     })
     assert.equal(setB.status, 200)
-    assert.equal(host.emitted.length, emittedBefore + 1)
+    assert.equal(host.emitted.length, emittedBefore + 2)
     assert.deepEqual(
       JSON.parse(readFileSync(join(wsPlain, '.fbcc', 'config.json'), 'utf8')),
       { contextDir: 'notes', archiveRootDir: 'old', placeholderByDefault: true, requireTemplate: true },
@@ -880,7 +921,21 @@ test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, 
     const resetB = await post(route, { action: 'workspace-config-set', workspaceId: 'ws-b', reset: true })
     assert.equal(resetB.status, 200)
     assert.equal(readFileSync(join(wsPlain, '.fbcc', 'config.json'), 'utf8'), '{}\n')
-    assert.equal(host.emitted.length, emittedBefore + 2)
+    assert.equal(host.emitted.length, emittedBefore + 3)
+
+    const disabledB = await post(route, { action: 'workspace-disable', workspaceId: 'ws-b' })
+    assert.equal(disabledB.status, 200)
+    assert.equal(disabledB.json.enabled, false)
+    assert.equal(disabledB.json.inherited, false)
+    assert.equal(render({ session: { header: { origin: 'user', cwd: wsPlain } } } as AssembleContext), '')
+    assert.equal(host.emitted.length, emittedBefore + 4)
+
+    const enabledContainedB = await post(route, { action: 'workspace-enable', workspaceId: 'ws-b', contained: true })
+    assert.equal(enabledContainedB.status, 200)
+    assert.equal(enabledContainedB.json.enabled, true)
+    assert.equal((enabledContainedB.json.effective as { contextDir: string }).contextDir, '.fbcc/tasks')
+    assert.equal((enabledContainedB.json.effective as { archiveRootDir: string }).archiveRootDir, '.fbcc/archive')
+    assert.equal(host.emitted.length, emittedBefore + 5)
   } finally {
     rmSync(wsConfigured, { recursive: true, force: true })
     rmSync(wsPlain, { recursive: true, force: true })
@@ -948,4 +1003,77 @@ test('disposing host scope aborts in-flight records route work via composite sig
   assert.equal(ensureSignal?.aborted, true)
   await assert.rejects(pending, { name: 'AbortError' })
   assert.equal(routes.length, 0)
+})
+
+test('repo boundaries stop ancestor .fbcc/ lookup unless childRepos covers the child repo, and inherited workspaces guard config-set/disable', async t => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-boundary-')))
+  t.after(() => rmSync(parent, { recursive: true, force: true }))
+  const gitChild = join(parent, 'plugins', 'alpha')
+  const jjChild = join(parent, 'other', 'beta')
+  const subFolder = join(parent, 'docs')
+  mkdirSync(join(parent, '.fbcc'), { recursive: true })
+  writeFileSync(join(parent, '.fbcc', 'config.json'), JSON.stringify({
+    contextDir: 'records',
+    opening: { mode: 'custom', template: 'Resume {{dir}}/' },
+  }), 'utf8')
+  mkdirSync(join(parent, 'records', '2026-12-31-root'), { recursive: true })
+  writeFileSync(join(parent, 'records', '2026-12-31-root', 'README.md'), '# Root\n', 'utf8')
+  mkdirSync(join(gitChild, '.git'), { recursive: true })
+  mkdirSync(join(jjChild, '.jj'), { recursive: true })
+  mkdirSync(subFolder, { recursive: true })
+
+  const host = createMockHost({
+    sessionCwd: subFolder,
+    workspaces: {
+      parent,
+      sub: subFolder,
+      gitChild,
+      jjChild,
+    },
+  })
+  apply(host.ctx, {})
+  t.after(host.dispose)
+  const route = host.routes[0]!
+  const render = host.sections[0]!.text as (context: AssembleContext) => string
+
+  // Uncovered .git and .jj child repos stop lookup and do not inherit parent's .fbcc/.
+  for (const [id, dir] of [['gitChild', gitChild], ['jjChild', jjChild]] as const) {
+    assert.equal(render({ session: { header: { origin: 'user', cwd: dir } } } as AssembleContext), '')
+    const cfg = await post(route, { action: 'workspace-config-get', workspaceId: id })
+    assert.equal(cfg.status, 200)
+    assert.equal(cfg.json.enabled, false)
+    assert.equal(cfg.json.inherited, false)
+    assert.equal(cfg.json.rootDir, dir)
+    assert.equal(cfg.json.localRootDir, dir)
+  }
+
+  // Plain subfolder inherits parent, and guards workspace-config-set and workspace-disable.
+  const subCfg = await post(route, { action: 'workspace-config-get', workspaceId: 'sub' })
+  assert.equal(subCfg.status, 200)
+  assert.equal(subCfg.json.enabled, true)
+  assert.equal(subCfg.json.inherited, true)
+  assert.equal(subCfg.json.rootDir, parent)
+  assert.equal(subCfg.json.localRootDir, subFolder)
+  assert.equal(subCfg.json.contextPath, join(parent, 'records'))
+  assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: 'sub', patch: { requireTemplate: true } })).status, 400)
+  assert.equal((await post(route, { action: 'workspace-disable', workspaceId: 'sub' })).status, 400)
+
+  // Subfolder session handoff expands {{dir}} in custom opening to absolute contextPath while keeping contextDir relative.
+  const handoff = await post(route, { action: 'handoff', sessionId: 'session-1', task: 'root' })
+  assert.equal(handoff.status, 200)
+  assert.equal(handoff.json.contextDir, 'records')
+  assert.equal(handoff.json.openingText, `Resume ${join(parent, 'records')}/`)
+
+  // Enabling childRepos for 'plugins' covers gitChild (.git) while leaving jjChild (.jj) isolated.
+  const covered = await post(route, { action: 'workspace-config-set', workspaceId: 'parent', patch: { childRepos: ['plugins'] } })
+  assert.equal(covered.status, 200)
+  const gitAfter = await post(route, { action: 'workspace-config-get', workspaceId: 'gitChild' })
+  assert.equal(gitAfter.json.enabled, true)
+  assert.equal(gitAfter.json.inherited, true)
+  assert.equal(gitAfter.json.rootDir, parent)
+  assert.equal(gitAfter.json.localRootDir, gitChild)
+  assert.ok(render({ session: { header: { origin: 'user', cwd: gitChild } } } as AssembleContext).includes(join(parent, 'records')))
+  const jjAfter = await post(route, { action: 'workspace-config-get', workspaceId: 'jjChild' })
+  assert.equal(jjAfter.json.enabled, false)
+  assert.equal(jjAfter.json.inherited, false)
 })

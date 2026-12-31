@@ -15,7 +15,11 @@ in [`@miorin/file-based-context-continuation`](../../packages/file-based-context
 - **Create a complete record in one call.** Pass Markdown as `body` to `context_records` with `action: "create"`.
   FBCC saves it verbatim in `tasks/YYYY-MM-DD-<slug>/README.md` and manages the title and stage in `.fbcc.json`.
   Omit `body` to use a template.
-- **Records follow the project.** The nearest `.fbcc/` at or above the session folder decides where records live.
+- **Records follow the project.** System prompt injection activates only in workspaces governed
+  by a `.fbcc/config.json` (at the directory itself or in an ancestor covering it via `childRepos`,
+  without crossing an uncovered `.git`/`.jj` boundary or going above `$HOME`).
+  Uninitialized workspaces receive an empty prompt
+  and show a one-click **Enable in this workspace** notice inside the records panel.
   The model can pass `workspace`, any path in another project, and every result names the workspace used.
 - **Root-local boundary only**: Prompt injection, `context_records`, the reply button,
   and the right-sidebar **Context records** view are all restricted strictly to root sessions
@@ -74,13 +78,21 @@ You can also change these global defaults without restarting.
 | Injected system prompt | Built-in `tasks/` guidance | Supports `{{dir}}` and `{{lifecycle}}`. With drafts enabled, non-empty custom prompts without `{{lifecycle}}` receive the draft instructions at the end. Leave blank to pause prompt injection while keeping the reply action and Context records view. |
 | New chat opening | Active UI language default | Prefilled after `@file` / `@folder/` chips and supports `{{dir}}`. Leave blank to prefill path references only; reset to track the interface language again. |
 
-- **Workspace-level `.fbcc/config.json` menu**: Right-click a sidebar workspace and open **Context continuation**
-  to jump to **Manage records**, open **Set paths…** (relative `contextDir` and `archiveRootDir`
-  with non-overlap validation; blank resets to `tasks` / `archive`), toggle **Start new records as drafts**,
-  **Require record template**, or reset to **Use global default** (the file stays as `{}`,
-  so other hosts still see the workspace as enabled).
-  To keep everything out of the top level, set the paths to `.fbcc/tasks` and `.fbcc/archive`.
-  Details and precedence rules live in the shared package design doc.
+- **Workspace-level `.fbcc/config.json` menu**: Right-click a sidebar workspace and open **Context continuation**.
+  The submenu adapts to four states:
+  - **Not enabled**: **Enable in this workspace**, **Enable inside .fbcc/**, and **Manage records**.
+  - **Inherited from `<parent>`**: **Manage records**, **Enable separate records here**,
+    and **Enable separate records inside .fbcc/** (parent settings and disable are intentionally hidden
+    so you cannot edit an ancestor by mistake).
+  - **Enabled locally**: **Manage records**, **Use global default** (resets to `{}` so the workspace stays enabled),
+    **Set paths…** (relative `contextDir` and `archiveRootDir` with non-overlap validation;
+    blank resets to `tasks` / `archive`), **Start new records as drafts**, **Require record template**,
+    and **Disable in this workspace**.
+  - **Error**: keeps **Manage records** and displays the host's error message.
+
+To keep everything out of the top level, set the paths to `.fbcc/tasks` and `.fbcc/archive`.
+Enabling, disabling, or updating a workspace also refreshes cached sibling/child workspaces under the same root.
+Details and precedence rules live in the shared package design doc.
 
 ## Limitations
 

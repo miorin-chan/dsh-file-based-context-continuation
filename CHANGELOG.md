@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Require explicit `.fbcc/config.json` opt-in for system-prompt injection;
+  uninitialized workspaces receive an empty prompt and show an inline **Enable in this workspace** notice
+  in the records panel.
+- Add `workspace-enable` and `workspace-disable` route actions, guard `workspace-config-set` and `workspace-disable`
+  to locally enabled workspaces (refusing uninitialized or inherited workspaces), and return `enabled`,
+  `inherited`, `rootDir`, `localRootDir`, `contextPath`, and `effective` metadata on config and list responses.
+- Update the workspace context menu to four states (Off, Inherited, Local, Error keeping **Manage records**
+  and the host error message), sync cached sibling/child workspaces after enable/disable/update,
+  and surface actionable host errors on menu mutations and handoff verification failures.
+- Fetch `session-config-get` in `SessionRecords` whenever a session's `cwd` differs from its workspace root
+  so `data-current="true"` pins citations against the effective `contextPath`.
+- Follow the shared package `.git`/`.jj` boundary, `$HOME` ceiling, and `childRepos` opt-in rules,
+  and expand `{{dir}}` in custom `opening` templates to the absolute `contextPath` for subfolder handoffs.
 - Read workspace settings from `.fbcc/config.json`.
   Move an existing `.dsh/context-continuation.json` there; the old path is no longer read.
 - Resetting a workspace to the global defaults keeps the file as `{}`.

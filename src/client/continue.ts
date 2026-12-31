@@ -149,7 +149,14 @@ export function createContinueFromContextAction(
           signal,
           request.continueFailedText,
         )
-        const verified = data.ok === true && Array.isArray(data.targets)
+        if (data.ok !== true) {
+          const message = typeof data.message === 'string' && data.message.trim() !== ''
+            ? data.message
+            : request.continueFailedText
+          notifyError(request.sourceSessionId, message)
+          return false
+        }
+        const verified = Array.isArray(data.targets)
           ? data.targets.filter(isMatchedTarget)
           : []
         if (verified.length === 0) {

@@ -108,7 +108,8 @@ export function apply(ctx: PluginContext, config?: HostConfig): void {
         surface: 'tool',
       })
       try {
-        return service.getPrompt().prompt
+        const result = service.getPrompt()
+        return result.enabled ? result.prompt : ''
       } catch (error) {
         // A broken workspace stops only its records. The session keeps running and can tell the user why.
         return g.prompt.mode === 'disabled'

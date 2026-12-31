@@ -547,7 +547,7 @@ test('workspace context menu toggles .fbcc/config.json flags, edits paths via mo
       })
     }
     if (body.action === 'workspace-config-get') {
-      return Response.json({ ok: true, action: 'workspace-config-get', workspaceConfig: wsConfig, contextPath: wsConfig.contextDir ?? 'tasks', effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
+      return Response.json({ ok: true, action: 'workspace-config-get', enabled: true, inherited: false, rootDir: '/repo', localRootDir: '/repo', workspaceConfig: wsConfig, contextPath: wsConfig.contextDir ?? 'tasks', effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
     }
     if (body.action === 'workspace-config-set') {
       if (failNextSet) {
@@ -564,7 +564,7 @@ test('workspace context menu toggles .fbcc/config.json flags, edits paths via mo
         }
         wsConfig = next
       }
-      return Response.json({ ok: true, action: 'workspace-config-set', workspaceConfig: wsConfig, contextPath: wsConfig.contextDir ?? 'tasks', effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
+      return Response.json({ ok: true, action: 'workspace-config-set', enabled: true, inherited: false, rootDir: '/repo', localRootDir: '/repo', workspaceConfig: wsConfig, contextPath: wsConfig.contextDir ?? 'tasks', effective: { contextDir: wsConfig.contextDir ?? 'tasks', archiveRootDir: wsConfig.archiveRootDir ?? 'archive', placeholderByDefault: wsConfig.placeholderByDefault ?? false, requireTemplate: wsConfig.requireTemplate ?? false, opening: wsConfig.opening ?? { mode: 'builtin' } } })
     }
     return Response.json({
       ok: true,
@@ -745,6 +745,10 @@ test('client records requests prefer globalThis.__DSH_TRANSPORT__.fetch over glo
       return Response.json({
         ok: true,
         action: 'workspace-config-get',
+        enabled: true,
+        inherited: false,
+        rootDir: '/repo',
+        localRootDir: '/repo',
         workspaceConfig: {},
         contextPath: 'tasks', effective: { contextDir: 'tasks', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
       })
@@ -877,7 +881,10 @@ test('context records view loads active first with tab counts, uses toast undo a
       return Response.json({
         ok: true,
         action: 'list',
+        enabled: true,
+        inherited: false,
         rootDir: '/repo',
+        localRootDir: '/repo',
         contextDir: 'notes',
         archiveDir: 'archive/notes',
         scope,
@@ -940,7 +947,7 @@ test('context records view loads active first with tab counts, uses toast undo a
       })
     }
     if (body.action === 'workspace-config-get') {
-      return Response.json({ ok: true, action: 'workspace-config-get', rootDir: '/repo', workspaceConfig: { contextDir: 'notes' }, contextPath: 'notes', effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true, requireTemplate: false, opening: { mode: 'builtin' } } })
+      return Response.json({ ok: true, action: 'workspace-config-get', enabled: true, inherited: false, rootDir: '/repo', localRootDir: '/repo', workspaceConfig: { contextDir: 'notes' }, contextPath: 'notes', effective: { contextDir: 'notes', archiveRootDir: 'archive', placeholderByDefault: true, requireTemplate: false, opening: { mode: 'builtin' } } })
     }
     return Response.json({ ok: false, reason: 'invalid' }, { status: 400 })
   }
@@ -1280,10 +1287,13 @@ test('workspace records preview markdown and companion files in master-detail pa
     const body = JSON.parse(String(init!.body))
     calls.push(body)
     const rootDir = body.workspaceId === workspaceId ? '/empty' : '/repo'
-    if (body.action === 'workspace-config-get') return Response.json({ ok: true, workspaceConfig: {}, effective, rootDir })
+    if (body.action === 'workspace-config-get') return Response.json({ ok: true, enabled: true, inherited: false, localRootDir: rootDir, workspaceConfig: {}, effective, rootDir })
     if (body.action === 'list' && failList) return Response.json({ ok: false, message: 'Offline' }, { status: 503 })
     if (body.action === 'list') return Response.json({
       ok: true,
+      enabled: true,
+      inherited: false,
+      localRootDir: rootDir,
       effective,
       rootDir,
       counts: { active: 41, archivedFormal: 0, archivedDeadbeef: 0 },
@@ -1441,7 +1451,10 @@ test('standalone session below its workspace fetches session-config-get so reply
       return Response.json({
         ok: true,
         action: 'session-config-get',
+        enabled: true,
+        inherited: true,
         rootDir: '/standalone',
+        localRootDir: '/standalone/docs',
         // The session runs in a subfolder, so the host spells the record folder absolutely.
         contextPath: '/standalone/custom-notes',
         effective: { contextDir: 'custom-notes', archiveRootDir: 'archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
@@ -1475,6 +1488,376 @@ test('standalone session below its workspace fetches session-config-get so reply
     assert.ok(container.querySelector('[data-dsh-fbcc-trigger]'))
     client.dispose()
   } finally {
+    if (root) await act(async () => { root!.unmount() })
+    container.innerHTML = ''
+    document.head.innerHTML = ''
+  }
+})
+
+test('4-state workspace menu, sibling cache sync, mutation error notices, and handoff error diagnostics', async () => {
+  const notifiedErrors: string[] = []
+  const routeCalls: Record<string, unknown>[] = []
+  let parentState = {
+    enabled: false,
+    inherited: false,
+    rootDir: '/parent',
+    localRootDir: '/parent',
+    contextPath: 'tasks',
+    workspaceConfig: {} as Record<string, unknown>,
+  }
+  const brokenErr = 'Cannot use /broken/.fbcc/config.json: bad JSON'
+  const childState = () => (parentState.enabled
+    ? {
+        enabled: true,
+        inherited: true,
+        rootDir: '/parent',
+        localRootDir: '/parent/child',
+        contextPath: '/parent/' + String(parentState.workspaceConfig.contextDir ?? 'tasks'),
+        workspaceConfig: parentState.workspaceConfig,
+      }
+    : {
+        enabled: false,
+        inherited: false,
+        rootDir: '/parent/child',
+        localRootDir: '/parent/child',
+        contextPath: 'tasks',
+        workspaceConfig: {},
+      })
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    routeCalls.push(body)
+    const id = body.workspaceId
+    if (body.action === 'session-config-get' && body.sessionId === 's-child-sub') {
+      return Response.json({
+        ok: true,
+        action: body.action,
+        enabled: parentState.enabled,
+        inherited: parentState.enabled,
+        rootDir: parentState.enabled ? '/parent' : '/parent/child',
+        localRootDir: '/parent/child/docs',
+        contextPath: parentState.enabled
+          ? `/parent/${String(parentState.workspaceConfig.contextDir ?? 'tasks')}`
+          : 'tasks',
+        effective: { contextDir: parentState.workspaceConfig.contextDir ?? 'tasks', archiveRootDir: 'archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
+      })
+    }
+    if (body.action === 'handoff') {
+      return Response.json({ ok: false, reason: 'not-found', message: 'No .fbcc/ workspace governs /parent/child' }, { status: 404 })
+    }
+    if (id === 'ws-broken' && body.action === 'workspace-config-get') {
+      return Response.json({ ok: false, reason: 'invalid-input', message: brokenErr }, { status: 400 })
+    }
+    if (body.action === 'workspace-config-get') {
+      const snap = id === 'ws-parent' ? parentState : childState()
+      return Response.json({ ok: true, action: body.action, ...snap, effective: { contextDir: snap.workspaceConfig.contextDir ?? 'tasks', archiveRootDir: 'archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } } })
+    }
+    if (body.action === 'workspace-enable' && id === 'ws-parent') {
+      parentState = {
+        ...parentState,
+        enabled: true,
+        workspaceConfig: body.contained ? { contextDir: '.fbcc/tasks', archiveRootDir: '.fbcc/archive' } : {},
+      }
+      return Response.json({ ok: true, action: body.action, ...parentState, effective: { contextDir: parentState.workspaceConfig.contextDir ?? 'tasks', archiveRootDir: parentState.workspaceConfig.archiveRootDir ?? 'archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } } })
+    }
+    if (body.action === 'workspace-config-set' && id === 'ws-parent') {
+      parentState = { ...parentState, workspaceConfig: { ...parentState.workspaceConfig, ...(body.patch as Record<string, unknown>) } }
+      return Response.json({ ok: true, action: body.action, ...parentState, effective: { contextDir: parentState.workspaceConfig.contextDir ?? 'tasks', archiveRootDir: 'archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } } })
+    }
+    if (body.action === 'workspace-disable' && id === 'ws-parent') {
+      return Response.json({ ok: false, reason: 'already-exists', message: 'Move records before disabling' }, { status: 409 })
+    }
+    return Response.json({ ok: false, message: 'Unexpected call' }, { status: 400 })
+  }
+
+  const client = createMockClient({ locale: 'zh', form: createFakeForm().form, withContextMenus: true })
+  client.workspacesState.items = [
+    { workspaceId: 'ws-parent', path: '/parent', title: 'Parent', sessionIds: ['s-source'] },
+    { workspaceId: 'ws-child', path: '/parent/child', title: 'Child', sessionIds: ['s-child-sub'] },
+    { workspaceId: 'ws-broken', path: '/broken', title: 'Broken', sessionIds: [] },
+  ]
+  client.sessionsListState.byId['s-child-sub'] = { id: 's-child-sub', cwd: '/parent/child/docs', projectionValues: {} }
+  client.ctx.setService('conversation', {
+    input: {
+      for: () => ({
+        addReferences: () => true,
+        notify: (_tone: string, message: string) => { notifiedErrors.push(message) },
+        focus: () => {},
+      }),
+      requestDraftInitialization: () => 'applied',
+    },
+  })
+  loadClientModule(fetchImpl).apply(client.ctx)
+  await new Promise(r => setTimeout(r, 20))
+  const menu = client.registeredMenus[0]!
+
+  // Off state shows enable, enable-contained, and manage-records.
+  const [offMenu] = await menu.resolve({ workspaceId: 'ws-parent', path: '/parent', displayTitle: 'Parent' }, new AbortController().signal)
+  assert.ok(offMenu.label.includes('未启用'))
+  assert.deepEqual(offMenu.children.map((c: { id: string }) => c.id), ['enable', 'enable-contained', 'manage-records'])
+
+  // Enabling parent syncs cached child sibling automatically via fresh workspace-config-get.
+  const childLoadsBefore = routeCalls.filter(c => c.action === 'workspace-config-get' && c.workspaceId === 'ws-child').length
+  await offMenu.children.find((c: { id: string }) => c.id === 'enable')!.run()
+  await new Promise(r => setTimeout(r, 20))
+  assert.equal(routeCalls.filter(c => c.action === 'workspace-config-get' && c.workspaceId === 'ws-child').length, childLoadsBefore + 1)
+  assert.ok(client.menuNotices.at(-1)?.success === true)
+
+  // Inherited child menu hides global, paths, toggles, and disable.
+  const [inheritedMenu] = await menu.resolve({ workspaceId: 'ws-child', path: '/parent/child', displayTitle: 'Child' }, new AbortController().signal)
+  assert.ok(inheritedMenu.label.includes('继承自 parent'))
+  assert.deepEqual(inheritedMenu.children.map((c: { id: string }) => c.id), ['manage-records', 'enable-local', 'enable-local-contained'])
+
+  // Local enabled menu exposes disable and surfaces actionable host errors via notify.
+  const [localMenu] = await menu.resolve({ workspaceId: 'ws-parent', path: '/parent', displayTitle: 'Parent' }, new AbortController().signal)
+  assert.ok(localMenu.children.some((c: { id: string }) => c.id === 'disable'))
+  await localMenu.children.find((c: { id: string }) => c.id === 'disable')!.run()
+  assert.deepEqual(client.menuNotices.at(-1), { text: 'Move records before disabling', success: false })
+
+  // Updating childRepos triggers sibling reload as well.
+  const childLoadsBeforePatch = routeCalls.filter(c => c.action === 'workspace-config-get' && c.workspaceId === 'ws-child').length
+  await localMenu.children.find((c: { id: string }) => c.id === 'toggle-require-template')!.run()
+  await new Promise(r => setTimeout(r, 20))
+  assert.equal(routeCalls.filter(c => c.action === 'workspace-config-get' && c.workspaceId === 'ws-child').length, childLoadsBeforePatch + 1)
+
+  // Error menu keeps Manage records and exposes the host error message verbatim.
+  const [errMenu] = await menu.resolve({ workspaceId: 'ws-broken', path: '/broken', displayTitle: 'Broken' }, new AbortController().signal)
+  assert.ok(errMenu.label.includes('异常'))
+  assert.deepEqual(errMenu.children.map((c: { id: string }) => c.id), ['manage-records', 'unavailable'])
+  assert.equal(errMenu.children[1]!.label, brokenErr)
+  assert.equal(errMenu.children[1]!.disabled, true)
+
+  // Handoff failure preserves the host message instead of generic continueFailed.
+  const entry = client.registeredSlots.get('conversation.chat.assistant-actions')!
+  const injected = (entry.options.inject as () => Record<string, unknown>)()
+  const container = document.getElementById('root')!
+  const root = createRoot(container)
+  try {
+    const chat = { nodes: new Map([['n1', { key: 'n1', kind: 'assistant-step', data: { finalNode: { messageId: 'm-1' }, blocks: [{ kind: 'text', text: '[README](tasks/2026-12-25-a/README.md)' }] } }]]) }
+    await act(async () => {
+      root.render(React.createElement(entry.Component, {
+        ...injected, sessionId: 's-source', messageId: 'm-1',
+        useChat: (sel: (s: unknown) => unknown) => sel(chat),
+        useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
+        useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
+        useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
+        useProjection: () => null,
+        useAccess: () => true, useWorkspaceAccess: () => true,
+        t: client.t('dsh-file-based-context-continuation'),
+      }))
+    })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-dsh-fbcc-trigger]')!.click() })
+    assert.deepEqual(notifiedErrors, ['No .fbcc/ workspace governs /parent/child'])
+
+    // Regression: synced sibling/child workspace invalidation clears sessionConfigCache for subfolder sessions.
+    const childChat = { nodes: new Map([['n1', { key: 'n1', kind: 'assistant-step', data: { finalNode: { messageId: 'm-2' }, blocks: [{ kind: 'text', text: '[README](/parent/tasks/2026-12-25-a/README.md)' }] } }]]) }
+    const renderChild = () => act(async () => {
+      root.render(React.createElement(entry.Component, {
+        ...injected, sessionId: 's-child-sub', messageId: 'm-2',
+        useChat: (sel: (s: unknown) => unknown) => sel(childChat),
+        useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
+        useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
+        useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
+        useProjection: () => null,
+        useAccess: () => true, useWorkspaceAccess: () => true,
+        t: client.t('dsh-file-based-context-continuation'),
+      }))
+    })
+    await renderChild()
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    assert.equal(routeCalls.filter(c => c.action === 'session-config-get' && c.sessionId === 's-child-sub').length, 1)
+    assert.ok(container.querySelector('[data-dsh-fbcc-trigger]'))
+
+    // Updating parent contextDir drops ws-child (snap === undefined) and clears s-child-sub's sessionConfigCache.
+    await act(async () => {
+      parentState = { ...parentState, workspaceConfig: { ...parentState.workspaceConfig, contextDir: 'notes' } }
+      // Trigger sibling sync via menu action changing requireTemplate (mock merges parentState.workspaceConfig).
+      await localMenu.children.find((c: { id: string }) => c.id === 'toggle-require-template')!.run()
+      await new Promise(r => setTimeout(r, 20))
+    })
+    assert.ok(!container.querySelector('[data-dsh-fbcc-trigger]'))
+
+    // Remounting s-child-sub re-fetches session-config-get instead of serving stale /parent/tasks.
+    await act(async () => { root.render(null) })
+    await renderChild()
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    assert.equal(routeCalls.filter(c => c.action === 'session-config-get' && c.sessionId === 's-child-sub').length, 2)
+  } finally {
+    await act(async () => { root.unmount() })
+    container.innerHTML = ''
+    client.dispose()
+  }
+})
+
+test('SessionRecords pins data-current after cwd shifts to a nested project and panel shows 1-click Enable notice', async () => {
+  const container = document.getElementById('root')!
+  const toastEl = document.createElement('div')
+  document.body.appendChild(toastEl)
+  let root: Root | undefined
+  let toastRoot: Root | undefined
+  let enabled = false
+  const routeCalls: Record<string, unknown>[] = []
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    routeCalls.push(body)
+    if (body.action === 'workspace-config-get') {
+      return Response.json({
+        ok: true,
+        action: body.action,
+        enabled,
+        inherited: false,
+        rootDir: '/repo',
+        localRootDir: '/repo',
+        contextPath: 'tasks',
+        workspaceConfig: {},
+        effective: { contextDir: 'tasks', archiveRootDir: 'archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
+      })
+    }
+    if (body.action === 'workspace-enable') {
+      enabled = true
+      return Response.json({
+        ok: true,
+        action: body.action,
+        enabled: true,
+        inherited: false,
+        rootDir: '/repo',
+        localRootDir: '/repo',
+        contextPath: 'tasks',
+        workspaceConfig: {},
+        effective: { contextDir: 'tasks', archiveRootDir: 'archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
+      })
+    }
+    if (body.action === 'session-config-get') {
+      return Response.json({
+        ok: true,
+        action: body.action,
+        enabled: true,
+        inherited: false,
+        rootDir: '/repo/nested',
+        localRootDir: '/repo/nested',
+        contextPath: '.fbcc/tasks',
+        effective: { contextDir: '.fbcc/tasks', archiveRootDir: '.fbcc/archive', placeholderByDefault: false, requireTemplate: false, opening: { mode: 'builtin' } },
+      })
+    }
+    if (body.action === 'list' && body.workspaceId === 'ws-1') {
+      return Response.json({
+        ok: true,
+        action: 'list',
+        enabled,
+        inherited: false,
+        rootDir: '/repo',
+        localRootDir: '/repo',
+        contextPath: 'tasks',
+        contextDir: 'tasks',
+        archiveDir: 'archive/tasks',
+        scope: 'active',
+        counts: { active: 0, archivedFormal: 0, archivedDeadbeef: 0 },
+        effective: { contextDir: 'tasks', archiveRootDir: 'archive', placeholderByDefault: false },
+        records: [],
+      })
+    }
+    if (body.action === 'list' && body.sessionId === 's-shifted') {
+      return Response.json({
+        ok: true,
+        action: 'list',
+        enabled: true,
+        inherited: false,
+        rootDir: '/repo/nested',
+        localRootDir: '/repo/nested',
+        contextPath: '.fbcc/tasks',
+        contextDir: '.fbcc/tasks',
+        archiveDir: '.fbcc/archive/tasks',
+        scope: 'active',
+        counts: { active: 1, archivedFormal: 0, archivedDeadbeef: 0 },
+        effective: { contextDir: '.fbcc/tasks', archiveRootDir: '.fbcc/archive', placeholderByDefault: false },
+        records: [{
+          name: '2026-12-31-nested',
+          title: 'Nested Task',
+          state: 'active',
+          taskDir: '.fbcc/tasks/2026-12-31-nested',
+          readmePath: '.fbcc/tasks/2026-12-31-nested/README.md',
+          files: ['README.md'],
+          hasPlaceholder: false,
+          scratchEntries: 0,
+        }],
+      })
+    }
+    return Response.json({ ok: false, message: 'Unexpected' }, { status: 400 })
+  }
+
+  try {
+    const client = createMockClient({ locale: 'zh', form: createFakeForm().form, withContextMenus: true, withSidebarRight: true })
+    client.workspacesState.items = [{ workspaceId: 'ws-1', path: '/repo', title: 'Repo', sessionIds: ['s-shifted'] }]
+    client.sessionsListState.byId = { 's-shifted': { id: 's-shifted', cwd: '/repo/nested', projectionValues: {} } }
+    loadClientModule(fetchImpl).apply(client.ctx)
+
+    const toastEntry = client.registeredSlots.getById('shell.overlay', 'dsh-file-based-context-continuation.toast')!
+    toastRoot = createRoot(toastEl)
+    await act(async () => {
+      toastRoot!.render(React.createElement(toastEntry.Component, (toastEntry.options.inject as () => Record<string, unknown>)()))
+    })
+
+    // Global workspace panel shows 1-click Enable notice when disabled and hides it after enabling.
+    const main = client.registeredSlots.get('main')!
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(React.createElement(main.Component, {
+        useWorkspaceAccess: () => true,
+        useWorkspaces: (select: (state: unknown) => unknown) => select(client.workspacesState),
+      }))
+    })
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 25))
+    })
+    const notice = container.querySelector('[data-dsh-fbcc-disabled-notice]')!
+    assert.ok(notice)
+    assert.ok(notice.textContent?.includes('此工作区尚未启用上下文接续。'))
+    const enableBtn = notice.querySelector('button')!
+    assert.equal(enableBtn.textContent, '在此工作区启用')
+    await act(async () => {
+      enableBtn.click()
+      await new Promise(r => setTimeout(r, 25))
+    })
+    assert.ok(routeCalls.some(c => c.action === 'workspace-enable' && c.workspaceId === 'ws-1'))
+    assert.ok(!container.querySelector('[data-dsh-fbcc-disabled-notice]'))
+    assert.ok(toastEl.querySelector('[data-mock-toast]')?.textContent?.includes('已为该工作区启用上下文接续'))
+
+    // SessionRecords in a workspace session whose cwd shifted to /repo/nested fetches session-config-get and pins citation.
+    const bodyEntry = client.registeredSlots.get('sidebar.right.pane.tab')!
+    const tabInfo = { tab: { visible: true, actions: { bindCommands: () => () => {}, openResource: () => {} } } }
+    const chat = {
+      nodes: {
+        values: () => [{
+          kind: 'assistant-step',
+          data: { blocks: [{ kind: 'text', text: 'See [nested](.fbcc/tasks/2026-12-31-nested/README.md).' }] },
+        }],
+      },
+    }
+    await act(async () => {
+      root!.render(React.createElement(bodyEntry.Component, {
+        sessionId: 's-shifted',
+        useChat: (sel: (s: unknown) => unknown) => sel(chat),
+        useSessions: (sel: (s: unknown) => unknown) => sel(client.sessionsListState),
+        useWorkspaces: (sel: (s: unknown) => unknown) => sel(client.workspacesState),
+        useSession: (sel: (s: unknown) => unknown) => sel({ subagent: null }),
+        useProjection: () => null,
+        useAccess: () => true,
+        useWorkspaceAccess: () => true,
+        useTabInfo: () => tabInfo,
+        t: client.t('dsh-file-based-context-continuation'),
+      }))
+    })
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 25))
+    })
+    assert.ok(routeCalls.some(c => c.action === 'session-config-get' && c.sessionId === 's-shifted'))
+    assert.equal(container.querySelector('[data-dsh-fbcc-record="2026-12-31-nested"]')?.getAttribute('data-current'), 'true')
+    if (toastRoot) { await act(async () => { toastRoot!.unmount() }); toastRoot = undefined }
+    await act(async () => { root!.unmount() })
+    root = undefined
+    client.dispose()
+  } finally {
+    if (toastRoot) await act(async () => { toastRoot!.unmount() })
+    toastEl.remove()
     if (root) await act(async () => { root!.unmount() })
     container.innerHTML = ''
     document.head.innerHTML = ''

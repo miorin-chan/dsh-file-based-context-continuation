@@ -41,7 +41,8 @@ type Operation =
   | Extract<ParsedContextRecordsArgs, { action: 'list' | 'establish' | 'archive' | 'restore' }>
   | { action: 'handoff'; args: ParsedHandoffArgs }
   | { action: 'preview'; task: string; file?: string }
-  | { action: 'workspace-config-get' | 'session-config-get' }
+  | { action: 'workspace-config-get' | 'session-config-get' | 'workspace-disable' }
+  | { action: 'workspace-enable'; contained: boolean }
   | { action: 'workspace-config-set'; patch: WorkspaceContextPatch | null }
 
 function failure(status: number, reason: string, message: string): Response {
@@ -61,6 +62,18 @@ function parseOperation(target: Target, args: Record<string, unknown>): Operatio
       if ('sessionId' in target && keys.length === 0) return { action }
       break
     case 'workspace-config-get':
+      if ('workspaceId' in target && keys.length === 0) return { action }
+      break
+    case 'workspace-enable':
+      if (
+        'workspaceId' in target
+        && keys.every(key => key === 'contained')
+        && (rest.contained === undefined || typeof rest.contained === 'boolean')
+      ) {
+        return { action, contained: rest.contained === true }
+      }
+      break
+    case 'workspace-disable':
       if ('workspaceId' in target && keys.length === 0) return { action }
       break
     case 'workspace-config-set': {
@@ -153,11 +166,21 @@ async function execute(
   const { action } = operation
   switch (action) {
     case 'session-config-get': {
-      const { rootDir, contextPath, effective } = service.describeWorkspace()
-      return json({ ok: true, action, rootDir, contextPath, effective })
+      const { enabled, inherited, rootDir, localRootDir, contextPath, effective } = service.describeWorkspace()
+      return json({ ok: true, action, enabled, inherited, rootDir, localRootDir, contextPath, effective })
     }
     case 'workspace-config-get':
       return json({ ok: true, action, ...service.describeWorkspace() })
+    case 'workspace-enable': {
+      const description = await service.enableWorkspace({ contained: operation.contained })
+      options.onWorkspaceConfigChanged?.()
+      return json({ ok: true, action, ...description })
+    }
+    case 'workspace-disable': {
+      const description = await service.disableWorkspace()
+      options.onWorkspaceConfigChanged?.()
+      return json({ ok: true, action, ...description })
+    }
     case 'workspace-config-set': {
       const description = await service.configureWorkspace(operation.patch)
       options.onWorkspaceConfigChanged?.()
@@ -168,8 +191,16 @@ async function execute(
     case 'handoff':
       return json(service.prepareHandoff(operation.args))
     case 'list': {
-      const { rootDir, contextPath, effective } = service.describeWorkspace()
-      return json({ ...await service.executeRecords(operation, undefined, { signal }), rootDir, contextPath, effective })
+      const { enabled, inherited, rootDir, localRootDir, contextPath, effective } = service.describeWorkspace()
+      return json({
+        ...await service.executeRecords(operation, undefined, { signal }),
+        enabled,
+        inherited,
+        rootDir,
+        localRootDir,
+        contextPath,
+        effective,
+      })
     }
     case 'establish':
     case 'archive':

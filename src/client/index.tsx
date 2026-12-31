@@ -345,7 +345,39 @@ export function apply(owner: Context): void {
     for (const listener of configListeners) listener()
   }
 
-  ctx.effect(() => workspaceConfigClient.subscribe(notifyConfig), `${ENTRY_ID}: workspace config mirror`)
+  const prevWorkspaceMeta = new Map<string, { enabled: boolean; recordsKey: string | null }>()
+  ctx.effect(() => workspaceConfigClient.subscribe(() => {
+    let staleAny = false
+    for (const item of ctx.workspaces.list.getSnapshot().items) {
+      const snap = workspaceConfigClient.snapshot(item.workspaceId)
+      const rk = workspaceConfigClient.recordsKey(item.workspaceId)
+      const prev = prevWorkspaceMeta.get(item.workspaceId)
+      if (snap === undefined) {
+        if (prev !== undefined) {
+          prevWorkspaceMeta.delete(item.workspaceId)
+          cache.invalidate(workspaceScopeId(item.workspaceId), prev.recordsKey)
+          for (const sid of item.sessionIds) {
+            sessionConfigCache.delete(sid)
+            staleAny = true
+          }
+        }
+        continue
+      }
+      if (prev !== undefined && (prev.enabled !== snap.enabled || prev.recordsKey !== rk)) {
+        cache.invalidate(workspaceScopeId(item.workspaceId), prev.recordsKey)
+        if (rk !== prev.recordsKey && rk !== null) {
+          cache.invalidate(workspaceScopeId(item.workspaceId), rk)
+        }
+        for (const sid of item.sessionIds) {
+          sessionConfigCache.delete(sid)
+          staleAny = true
+        }
+      }
+      prevWorkspaceMeta.set(item.workspaceId, { enabled: snap.enabled, recordsKey: rk })
+    }
+    if (staleAny) cache.markAllStale()
+    notifyConfig()
+  }), `${ENTRY_ID}: workspace config mirror`)
 
   let lastRefreshAt = 0
   const directory = (id: SessionId) => sessionWorkingDirectory(ctx.sessions.list.getSnapshot(), id)
@@ -433,6 +465,7 @@ export function apply(owner: Context): void {
       cache={cache} reading={reading} config={workspaceConfigClient} toast={toastStore}
       continueFromContext={continueFromContext} insertIntoSession={insertIntoSession}
       getSessionContextDir={id => configStore.contextDir(undefined, id)}
+      ensureSessionConfig={configStore.ensureSessionConfig}
       getActiveWarningThreshold={configStore.activeWarningThreshold}
       subscribeConfig={configStore.subscribe}
       rememberSessionConfig={rememberSessionConfig}
@@ -458,6 +491,7 @@ export function apply(owner: Context): void {
     onRemove(workspace) {
       const scopeId = workspaceScopeId(workspace.workspaceId)
       cache.drop(scopeId, workspaceConfigClient.recordsKey(workspace.workspaceId))
+      prevWorkspaceMeta.delete(workspace.workspaceId)
       workspaceConfigClient.drop(workspace.workspaceId)
       reading.drop(scopeId)
       for (const id of workspace.sessionIds) {
