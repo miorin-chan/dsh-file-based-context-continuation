@@ -22,6 +22,8 @@ export default {
     ),
   }),
   async seed({ home, workspace }, { pick }) {
+    await mkdir(join(workspace, '.fbcc'), { recursive: true })
+    await writeFile(join(workspace, '.fbcc', 'config.json'), '{}\n', 'utf8')
     const taskDir = join(workspace, 'tasks', '2026-12-24-auth-flow')
     await mkdir(taskDir, { recursive: true })
     const title = pick('登录流程排查', 'Auth flow review')

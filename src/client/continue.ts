@@ -101,9 +101,10 @@ export function sessionWorkingDirectory(
   fallbackPath?: string,
 ): string | undefined {
   const row = Object.hasOwn(sessions.byId, sessionId) ? sessions.byId[sessionId] : undefined
+  if (typeof row?.cwd === 'string' && row.cwd !== '') return row.cwd
+  if (typeof fallbackPath === 'string' && fallbackPath !== '') return fallbackPath
   const projected = (row?.projectionValues as { readonly workingDirectory?: unknown } | undefined)?.workingDirectory
-  if (typeof projected === 'string' && projected !== '') return projected
-  return row?.cwd ?? fallbackPath
+  return typeof projected === 'string' && projected !== '' ? projected : undefined
 }
 
 export function shouldArchiveOnClick(

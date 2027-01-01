@@ -3,13 +3,15 @@
  * module supplies the session directory, DSH sandbox/approval, and tool cards.
  */
 
+import { lstatSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ApprovalOutcome, ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
-import { isPlainObject } from '@miorin/file-based-context-continuation/core'
+import { WORKSPACE_HOME_DIR, isPlainObject } from '@miorin/file-based-context-continuation/core'
 import {
   CONTEXT_RECORDS_PARAMETERS_SCHEMA,
   CONTEXT_RECORDS_RESULT_SCHEMAS,
@@ -43,16 +45,42 @@ export function isSubagentScope(scope: unknown): boolean {
   return false
 }
 
+/** Extract the session object from either a session or a Cordis/tool scope. */
+export function sessionFromScope(scope: unknown): unknown {
+  if (scope === null || typeof scope !== 'object') return undefined
+  if ('header' in scope) return scope
+  if ('session' in scope) return scope.session
+  return undefined
+}
+
+/** Return the immutable session start directory (`header.cwd`), falling back to `workingDirectory.get` only when absent. */
+export function resolveSessionStartDir(
+  session: unknown,
+  wd: Pick<WorkingDirectoryService, 'get'> | undefined,
+): string | undefined {
+  if (session !== null && typeof session === 'object' && 'header' in session) {
+    const header = session.header
+    if (header !== null && typeof header === 'object' && 'cwd' in header) {
+      const cwd = header.cwd
+      if (typeof cwd === 'string' && cwd.trim() !== '') return cwd
+    }
+  }
+  return wd?.get(session as never)
+}
+
+/** Return true when `dir` itself contains a `.fbcc` entry (missing or broken `config.json` still stays visible so calls report the error). */
+export function hasFbccHome(dir: string): boolean {
+  return lstatSync(join(dir, WORKSPACE_HOME_DIR), { throwIfNoEntry: false }) !== undefined
+}
+
 /** Structural dependencies injected into {@link createContextRecordsTool}. */
 export interface ContextRecordsToolDeps {
   readonly getActiveWarningThreshold: () => number
   readonly getPlaceholderByDefault?: () => boolean
-  readonly getWorkingDirectory: () => Pick<WorkingDirectoryService, 'ensure' | 'host'> | undefined
+  readonly getWorkingDirectory: () => Pick<WorkingDirectoryService, 'ensure' | 'get' | 'host'> | undefined
   readonly getSandboxPolicy: () => Pick<SandboxPolicyService, 'resolve'> | undefined
   readonly getApproval: () => Pick<ApprovalService, 'request'> | undefined
 }
-
-const PARSE_OPTIONS = { allowWorkspace: true } as const
 
 type ToolFailure = {
   readonly ok: false
@@ -141,26 +169,25 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       render: renderResult,
     },
     isConcurrencySafe(raw: unknown): boolean {
-      const parsed = parseContextRecordsArgs(raw, PARSE_OPTIONS)
+      const parsed = parseContextRecordsArgs(raw)
       if (!parsed.ok) return true
       return writeActionOf(parsed.value) === undefined
     },
     presentCall(raw: unknown) {
-      const parsed = parseContextRecordsArgs(raw, PARSE_OPTIONS)
+      const parsed = parseContextRecordsArgs(raw)
       if (!parsed.ok) return undefined
-      const where = parsed.value.workspace === undefined ? '' : ` (${parsed.value.workspace})`
       switch (parsed.value.action) {
-        case 'list': return { card: 'generic', title: `List context records${where}`, kind: 'read' }
-        case 'search': return { card: 'generic', title: `Search context records${where}: ${parsed.value.query}`, kind: 'read' }
-        case 'audit': return { card: 'generic', title: `Audit context records${where}`, kind: 'read' }
-        case 'create': return { card: 'generic', title: `Create record${where}: ${parsed.value.slug}`, kind: 'edit' }
-        case 'establish': return { card: 'generic', title: `Establish record${where}: ${parsed.value.task}`, kind: 'edit' }
-        case 'archive': return { card: 'generic', title: `Archive record${where}: ${parsed.value.task}`, kind: 'move' }
-        case 'restore': return { card: 'generic', title: `Restore record${where}: ${parsed.value.task}`, kind: 'move' }
+        case 'list': return { card: 'generic', title: 'List context records', kind: 'read' }
+        case 'search': return { card: 'generic', title: `Search context records: ${parsed.value.query}`, kind: 'read' }
+        case 'audit': return { card: 'generic', title: 'Audit context records', kind: 'read' }
+        case 'create': return { card: 'generic', title: `Create record: ${parsed.value.slug}`, kind: 'edit' }
+        case 'establish': return { card: 'generic', title: `Establish record: ${parsed.value.task}`, kind: 'edit' }
+        case 'archive': return { card: 'generic', title: `Archive record: ${parsed.value.task}`, kind: 'move' }
+        case 'restore': return { card: 'generic', title: `Restore record: ${parsed.value.task}`, kind: 'move' }
       }
     },
     async execute(raw: unknown, exec: ToolRunContext): Promise<ToolValue> {
-      const parsed = parseContextRecordsArgs(raw, PARSE_OPTIONS)
+      const parsed = parseContextRecordsArgs(raw)
       if (!parsed.ok) return failure(parsed.code, parsed.message)
 
       const agent = exec.agent
@@ -176,12 +203,13 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
         return failure('non-local-host', 'context_records only supports sessions running on the local host.')
       }
 
+      const headerCwd = agent.session.header.cwd
       let sessionDir: string | undefined
-      if (wd !== undefined) {
+      if (typeof headerCwd === 'string' && headerCwd.trim() !== '') {
+        sessionDir = headerCwd
+      } else if (wd !== undefined) {
         sessionDir = await wd.ensure(agent, exec.signal)
         exec.signal.throwIfAborted()
-      } else {
-        sessionDir = agent.session.header.cwd
       }
       if (typeof sessionDir !== 'string' || sessionDir.trim() === '') {
         return failure('no-working-directory', 'No local working directory is available for this session.')
@@ -190,6 +218,7 @@ export function createContextRecordsTool(deps: ContextRecordsToolDeps): ToolDefi
       try {
         return await createContextContinuationService({
           rootDir: sessionDir,
+          lockRoot: true,
           placeholderByDefault: deps.getPlaceholderByDefault?.() ?? false,
           activeWarningThreshold: deps.getActiveWarningThreshold(),
           surface: 'tool',

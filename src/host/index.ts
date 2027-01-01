@@ -32,7 +32,14 @@ import {
   TOOL_NAME,
 } from '../lib/dsh.js'
 import { registerContextRecordsRoute } from './route.js'
-import { createContextRecordsTool, isSubagentScope, isSubagentSession } from './tool.js'
+import {
+  createContextRecordsTool,
+  hasFbccHome,
+  isSubagentScope,
+  isSubagentSession,
+  resolveSessionStartDir,
+  sessionFromScope,
+} from './tool.js'
 
 /** Loader entry name and bundle row id. */
 export const name = ENTRY_ID
@@ -97,7 +104,7 @@ export function apply(ctx: PluginContext, config?: HostConfig): void {
       if (isSubagentSession(session)) return ''
       const wd = ctx.get('workingDirectory')
       if (session !== undefined && wd?.host(session) !== undefined) return ''
-      const rootDir = session !== undefined ? (wd?.get(session) ?? session.header?.cwd) : undefined
+      const rootDir = session !== undefined ? resolveSessionStartDir(session, wd) : undefined
       const hasRoot = typeof rootDir === 'string' && rootDir.trim() !== ''
       const g = currentGlobalConfig()
       const service = createContextContinuationService({
@@ -134,15 +141,22 @@ export function apply(ctx: PluginContext, config?: HostConfig): void {
       getSandboxPolicy: () => scope.get('sandboxPolicy'),
       getApproval: () => scope.get('approval'),
     })
+    const isToolVisible = (targetScope?: unknown): boolean => {
+      if (targetScope === undefined) return true
+      if (isSubagentScope(targetScope)) return false
+      const session = sessionFromScope(targetScope)
+      const wd = scope.get('workingDirectory')
+      if (session !== undefined && wd?.host(session as never) !== undefined) return false
+      const dir = session !== undefined ? resolveSessionStartDir(session, wd) : undefined
+      return typeof dir === 'string' && dir.trim() !== '' && hasFbccHome(dir)
+    }
     const registry = {
       get(toolName: string, targetScope?: unknown) {
         if (toolName !== TOOL_NAME) return undefined
-        if (targetScope === undefined) return tool
-        return isSubagentScope(targetScope) ? undefined : tool
+        return isToolVisible(targetScope) ? tool : undefined
       },
       getAll(targetScope?: unknown) {
-        if (targetScope === undefined) return [tool]
-        return isSubagentScope(targetScope) ? [] : [tool]
+        return isToolVisible(targetScope) ? [tool] : []
       },
     }
     scope.effect(() => scope.tools.include(registry), `${ENTRY_ID}: tools`)

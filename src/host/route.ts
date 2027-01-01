@@ -125,19 +125,20 @@ async function resolveSessionRoot(
   scope: Pick<Context, 'get'>,
   id: SessionId,
   signal: AbortSignal,
-  requireEnsure: boolean,
 ): Promise<string | Response> {
   const wd = scope.get('workingDirectory')
   const sessions = scope.get('sessions') as { get?: (id: SessionId) => Session | undefined } | undefined
-  if (!requireEnsure) {
-    const existing = sessions?.get?.(id)
-    if (existing !== undefined) {
-      if (isSubagentSession(existing)) return failure(403, 'subagent-excluded', 'Subagent sessions cannot access context records.')
-      if (wd?.host(existing) !== undefined) return failure(409, 'non-local-host', 'Context records only support local host sessions.')
-      const candidate = wd ? wd.get(existing) : existing.header.cwd
-      if (typeof candidate === 'string' && isAbsolute(candidate) && statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) {
-        return candidate
-      }
+  const existing = sessions?.get?.(id)
+  if (existing !== undefined) {
+    if (isSubagentSession(existing)) return failure(403, 'subagent-excluded', 'Subagent sessions cannot access context records.')
+    if (wd?.host(existing) !== undefined) return failure(409, 'non-local-host', 'Context records only support local host sessions.')
+    const startDir = existing.header.cwd
+    if (typeof startDir === 'string' && isAbsolute(startDir) && statSync(startDir, { throwIfNoEntry: false })?.isDirectory()) {
+      return startDir
+    }
+    const candidate = wd?.get(existing)
+    if (typeof candidate === 'string' && isAbsolute(candidate) && statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) {
+      return candidate
     }
   }
   const controller = scope.get('sessionController')
@@ -148,7 +149,10 @@ async function resolveSessionRoot(
   if (!session) return failure(404, 'unavailable', `Session "${id}" is unavailable.`)
   if (isSubagentSession(session)) return failure(403, 'subagent-excluded', 'Subagent sessions cannot access context records.')
   if (wd?.host(session) !== undefined) return failure(409, 'non-local-host', 'Context records only support local host sessions.')
-  const root = agent && wd ? await wd.ensure(agent, signal) : wd ? wd.get(session) : session.header.cwd
+  const startDir = session.header.cwd
+  const root = typeof startDir === 'string' && startDir.trim() !== ''
+    ? startDir
+    : agent && wd ? await wd.ensure(agent, signal) : wd?.get(session)
   signal.throwIfAborted()
   return root ?? failure(409, 'no-working-directory', 'No local working directory is available for this session.')
 }
@@ -166,8 +170,8 @@ async function execute(
   const { action } = operation
   switch (action) {
     case 'session-config-get': {
-      const { enabled, inherited, rootDir, localRootDir, contextPath, effective } = service.describeWorkspace()
-      return json({ ok: true, action, enabled, inherited, rootDir, localRootDir, contextPath, effective })
+      const { enabled, rootDir, effective } = service.describeWorkspace()
+      return json({ ok: true, action, enabled, rootDir, effective })
     }
     case 'workspace-config-get':
       return json({ ok: true, action, ...service.describeWorkspace() })
@@ -191,14 +195,11 @@ async function execute(
     case 'handoff':
       return json(service.prepareHandoff(operation.args))
     case 'list': {
-      const { enabled, inherited, rootDir, localRootDir, contextPath, effective } = service.describeWorkspace()
+      const { enabled, rootDir, effective } = service.describeWorkspace()
       return json({
         ...await service.executeRecords(operation, undefined, { signal }),
         enabled,
-        inherited,
         rootDir,
-        localRootDir,
-        contextPath,
         effective,
       })
     }
@@ -235,7 +236,7 @@ export function registerContextRecordsRoute(scope: Pick<Context, 'connection' | 
       try {
         const root = 'workspaceId' in target
           ? resolveRegisteredRoot(scope, target.workspaceId)
-          : await resolveSessionRoot(scope, target.sessionId, signal, operation.action === 'handoff')
+          : await resolveSessionRoot(scope, target.sessionId, signal)
         signal.throwIfAborted()
         return typeof root === 'string' ? await execute(root, operation, options, signal) : root
       } catch (error) {

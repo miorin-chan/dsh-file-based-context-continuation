@@ -30,13 +30,10 @@ import { namespace } from './locales.js'
 const MENU_ORDER = 260
 const ICON_KEY = `${ENTRY_ID}.menu`
 
-/** Cached state and located-root metadata for one registered workspace. */
+/** Cached state and root metadata for one registered workspace. */
 export interface WorkspaceConfigSnapshot {
   readonly enabled: boolean
-  readonly inherited: boolean
   readonly rootDir?: string
-  readonly localRootDir?: string
-  readonly contextPath?: string
   readonly workspaceConfig: WorkspaceContextConfig
 }
 
@@ -46,8 +43,8 @@ export interface WorkspaceConfigClient {
   readonly get: (workspaceId: string | undefined) => WorkspaceContextConfig | undefined
   readonly snapshot: (workspaceId: string | undefined) => WorkspaceConfigSnapshot | undefined
   readonly recordsKey: (workspaceId: string) => string | null
-  /** Record folder as links in this workspace's sessions spell it; absolute when a parent folder keeps the records. */
-  readonly contextPath: (workspaceId: string) => string | undefined
+  /** Record folder relative to this workspace root when cached. */
+  readonly contextDir: (workspaceId: string) => string | undefined
   readonly drop: (workspaceId: string) => void
   readonly load: (
     workspaceId: string,
@@ -74,8 +71,7 @@ export function recordsKey(rootDir: string, config: Pick<WorkspaceContextConfig,
 function sameWorkspaceConfig(a: WorkspaceContextConfig | undefined, b: WorkspaceContextConfig): boolean {
   if (a === undefined) return false
   if (
-    JSON.stringify(a.childRepos) !== JSON.stringify(b.childRepos)
-    || a.contextDir !== b.contextDir
+    a.contextDir !== b.contextDir
     || a.archiveRootDir !== b.archiveRootDir
     || a.placeholderByDefault !== b.placeholderByDefault
     || a.requireTemplate !== b.requireTemplate
@@ -91,17 +87,6 @@ function errorMessageFromRoute(data: Record<string, unknown>, fallback: string):
   return typeof data.message === 'string' && data.message.trim() !== '' ? data.message : fallback
 }
 
-function normalizeRootPrefix(value: string | undefined): string | undefined {
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.replace(/[/\\]+$/, '')
-  return trimmed === '' ? undefined : trimmed
-}
-
-function matchesRootPrefix(candidate: string | undefined, prefix: string): boolean {
-  if (candidate === undefined) return false
-  return candidate === prefix || candidate.startsWith(`${prefix}/`) || candidate.startsWith(`${prefix}\\`)
-}
-
 /** Create the per-workspace config cache backed by `RECORDS_API_PATH`. */
 export function createWorkspaceConfigClient(params: {
   readonly signal: AbortSignal
@@ -112,7 +97,7 @@ export function createWorkspaceConfigClient(params: {
   const cache = new Map<string, WorkspaceContextConfig>()
   const snapshots = new Map<string, WorkspaceConfigSnapshot>()
   const keys = new Map<string, string>()
-  const contextPaths = new Map<string, string>()
+  const contextDirs = new Map<string, string>()
   const inflight = new Map<string, Promise<WorkspaceContextConfig>>()
   const listeners = new Set<() => void>()
 
@@ -124,24 +109,24 @@ export function createWorkspaceConfigClient(params: {
     const hadCached = snapshots.delete(workspaceId)
       || cache.has(workspaceId)
       || keys.has(workspaceId)
-      || contextPaths.has(workspaceId)
+      || contextDirs.has(workspaceId)
     cache.delete(workspaceId)
     keys.delete(workspaceId)
-    contextPaths.delete(workspaceId)
+    contextDirs.delete(workspaceId)
     return hadCached
   }
 
   const storeConfig = (workspaceId: string, data: Record<string, unknown>): WorkspaceConfigSnapshot => {
     const parsed = parseWorkspaceContextConfig(data.workspaceConfig)
     const rootDir = typeof data.rootDir === 'string' ? data.rootDir : undefined
-    const localRootDir = typeof data.localRootDir === 'string' ? data.localRootDir : undefined
-    const contextPath = typeof data.contextPath === 'string' ? data.contextPath : undefined
+    const effectiveDir = typeof data.effective === 'object' && data.effective !== null && 'contextDir' in data.effective
+      && typeof (data.effective as { contextDir?: unknown }).contextDir === 'string'
+      ? (data.effective as { contextDir: string }).contextDir
+      : undefined
+    const contextDir = effectiveDir ?? parsed.contextDir ?? DEFAULT_CONTEXT_DIR
     const next: WorkspaceConfigSnapshot = {
       enabled: data.enabled === true,
-      inherited: data.inherited === true,
       ...(rootDir !== undefined ? { rootDir } : {}),
-      ...(localRootDir !== undefined ? { localRootDir } : {}),
-      ...(contextPath !== undefined ? { contextPath } : {}),
       workspaceConfig: parsed,
     }
     const prev = snapshots.get(workspaceId)
@@ -149,14 +134,11 @@ export function createWorkspaceConfigClient(params: {
     if (
       !sameWorkspaceConfig(prev?.workspaceConfig, parsed)
       || prev?.enabled !== next.enabled
-      || prev?.inherited !== next.inherited
       || prev?.rootDir !== next.rootDir
-      || prev?.localRootDir !== next.localRootDir
       || keys.get(workspaceId) !== key
-      || contextPaths.get(workspaceId) !== contextPath
+      || contextDirs.get(workspaceId) !== contextDir
     ) {
-      if (contextPath !== undefined) contextPaths.set(workspaceId, contextPath)
-      else contextPaths.delete(workspaceId)
+      contextDirs.set(workspaceId, contextDir)
       if (key !== undefined) keys.set(workspaceId, key)
       else keys.delete(workspaceId)
       cache.set(workspaceId, parsed)
@@ -164,36 +146,6 @@ export function createWorkspaceConfigClient(params: {
       emit()
     }
     return next
-  }
-
-  const syncSiblingWorkspaces = (
-    changedId: string,
-    prevSnap: WorkspaceConfigSnapshot | undefined,
-    nextSnap: WorkspaceConfigSnapshot,
-  ): void => {
-    const prefixes = [...new Set([
-      normalizeRootPrefix(prevSnap?.rootDir),
-      normalizeRootPrefix(nextSnap.rootDir),
-      normalizeRootPrefix(prevSnap?.localRootDir),
-      normalizeRootPrefix(nextSnap.localRootDir),
-    ].filter((value): value is string => value !== undefined))]
-    if (prefixes.length === 0) return
-    const affected: string[] = []
-    for (const [otherId, snap] of snapshots) {
-      if (otherId === changedId) continue
-      if (prefixes.some(prefix => matchesRootPrefix(snap.rootDir, prefix) || matchesRootPrefix(snap.localRootDir, prefix))) {
-        affected.push(otherId)
-      }
-    }
-    if (affected.length === 0) return
-    for (const otherId of affected) {
-      removeCached(otherId)
-      inflight.delete(otherId)
-    }
-    emit()
-    for (const otherId of affected) {
-      void load(otherId, { fresh: true }).catch(() => undefined)
-    }
   }
 
   const load = async (
@@ -245,9 +197,7 @@ export function createWorkspaceConfigClient(params: {
       throw new Error(errorMessageFromRoute(data, params.loadFailedText()))
     }
     inflight.delete(workspaceId)
-    const prevSnap = snapshots.get(workspaceId)
     const nextSnap = storeConfig(workspaceId, data)
-    syncSiblingWorkspaces(workspaceId, prevSnap, nextSnap)
     return nextSnap.workspaceConfig
   }
 
@@ -289,7 +239,7 @@ export function createWorkspaceConfigClient(params: {
     get: workspaceId => (workspaceId !== undefined ? cache.get(workspaceId) : undefined),
     snapshot: workspaceId => (workspaceId !== undefined ? snapshots.get(workspaceId) : undefined),
     recordsKey: workspaceId => keys.get(workspaceId) ?? null,
-    contextPath: workspaceId => contextPaths.get(workspaceId),
+    contextDir: workspaceId => contextDirs.get(workspaceId),
     drop(workspaceId) {
       removeCached(workspaceId)
       inflight.delete(workspaceId)
@@ -452,31 +402,6 @@ export function registerWorkspaceContextMenu(deps: WorkspaceMenuDeps): void {
               ...manageAction[0]!,
               separatorBefore: true,
             } satisfies MenuAction] : []),
-          ],
-        }]
-      }
-
-      if (snap.inherited) {
-        const parentName = snap.rootDir?.split(/[/\\]/).filter(Boolean).at(-1) || snap.rootDir || ''
-        return [{
-          id: 'context-continuation',
-          label: t('workspaceMenuTitle', { state: t('workspaceMenuStateInherited', { parent: parentName }) }),
-          icon: { key: ICON_KEY },
-          children: [
-            ...manageAction,
-            {
-              id: 'enable-local',
-              label: t('workspaceMenuEnableLocal'),
-              ...(showManageRecords ? { separatorBefore: true } : {}),
-              failureLabel: t('workspaceMenuFailed'),
-              run: () => saveEnable(target, false),
-            },
-            {
-              id: 'enable-local-contained',
-              label: t('workspaceMenuEnableLocalContained'),
-              failureLabel: t('workspaceMenuFailed'),
-              run: () => saveEnable(target, true),
-            },
           ],
         }]
       }

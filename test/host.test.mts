@@ -189,6 +189,8 @@ test('Host Config omits contextDir, enforces typed TemplateConfig unions, skips 
 test('active record warning uses the live global threshold and whole directory, including placeholders', async t => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-warning-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, '.fbcc'), { recursive: true })
+  writeFileSync(join(root, '.fbcc', 'config.json'), '{}\n', 'utf8')
   const threshold = makeVolatile(40)
   const host = createMockHost({ sessionCwd: root })
   t.after(() => host.dispose())
@@ -339,7 +341,8 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
 
     const remoteHost = createMockHost({ sessionCwd: root, remoteHost: { id: 'ssh-1', cwd: '/remote' } })
     apply(remoteHost.ctx, {})
-    const remoteRes = await remoteHost.toolRegistries[0]!.get(TOOL_NAME, remoteHost.agent)!.execute({ action: 'list' }, makeExec(remoteHost.agent)) as Record<string, unknown>
+    assert.equal(remoteHost.toolRegistries[0]!.get(TOOL_NAME, remoteHost.agent), undefined)
+    const remoteRes = await remoteHost.toolRegistries[0]!.get(TOOL_NAME)!.execute({ action: 'list' }, makeExec(remoteHost.agent)) as Record<string, unknown>
     assert.equal(remoteRes.reason, 'non-local-host')
 
     for (const [opts, ok, calls] of [
@@ -359,63 +362,99 @@ test('context_records tool wires subagent/remote guards, live placeholderByDefau
   }
 })
 
-test('tool, prompt and pages locate the same workspace, name it, and ask before writing outside the session folder', async t => {
-  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-locate-')))
+test('tool hides and refuses unequipped sessions, omits workspace, and anchors strictly to session.header.cwd', async t => {
+  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-anchor-')))
   t.after(() => rmSync(outer, { recursive: true, force: true }))
   const nested = join(outer, 'apps', 'nested')
-  const below = join(outer, 'docs')
+  const plain = join(outer, 'plain')
   mkdirSync(join(nested, '.fbcc'), { recursive: true })
   mkdirSync(join(outer, '.fbcc'))
-  mkdirSync(below)
+  mkdirSync(plain)
   writeFileSync(join(outer, '.fbcc', 'config.json'), '{}')
   writeFileSync(join(nested, '.fbcc', 'config.json'), JSON.stringify({ contextDir: 'notes' }))
-  const open = (sessionCwd: string, approvalOutcome: 'allowed-once' | 'rejected') => {
-    const host = createMockHost({ sessionCwd, sandboxMode: 'workspace-write', approvalOutcome, workspaces: { registered: sessionCwd } })
+
+  const open = (sessionCwd: string, shiftedWd?: string) => {
+    const host = createMockHost({ sessionCwd, sandboxMode: 'workspace-write', workspaces: { registered: sessionCwd } })
+    if (shiftedWd !== undefined) {
+      const servicesWd = {
+        get: () => shiftedWd,
+        ensure: async () => shiftedWd,
+        host: () => undefined,
+      }
+      const origGet = (host.ctx as unknown as { get: (k: string) => unknown }).get
+      ;(host.ctx as unknown as { get: (k: string) => unknown }).get = k => (k === 'workingDirectory' ? servicesWd : origGet(k))
+    }
     apply(host.ctx, {})
     t.after(host.dispose)
-    const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
-    const run = async (args: Record<string, unknown>) => {
-      assert.deepEqual(validateJsonSchemaValue(tool.parameters, args), [])
-      const value = await tool.execute(args, makeExec(host.agent)) as Record<string, unknown>
-      assert.deepEqual(validateJsonSchemaValue(tool.output!.schema, value), [])
-      return value
-    }
-    return { host, tool, run }
+    const registry = host.toolRegistries[0]!
+    const tool = registry.get(TOOL_NAME)!
+    const render = host.sections[0]!.text as (context: AssembleContext) => string
+    return { host, registry, tool, render }
   }
 
-  // From the top level, a path selects the nested workspace. It lies inside the sandbox, so nothing is asked.
-  const top = open(outer, 'rejected')
-  const create = { action: 'create', slug: 'inner', date: '2026-12-31', workspace: 'apps/nested' }
-  const created = await top.run(create)
-  assert.deepEqual([created.workspace, created.readmePath, top.host.approvalCalls.length], [nested, 'notes/2026-12-31-inner/README.md', 0])
-  assert.ok(existsSync(join(nested, 'notes/2026-12-31-inner/README.md')) && !existsSync(join(outer, 'tasks')))
-  assert.equal(top.tool.presentCall?.(create)?.title, 'Create record (apps/nested): inner')
-  assert.equal((await top.run({ action: 'list' })).workspace, outer)
-  assert.equal((await top.run({ ...create, workspace: 'apps/typo' })).reason, 'not-found')
-
-  // From a subfolder, the workspace above is used. Writing there leaves the sandbox and needs approval.
-  const denied = open(below, 'rejected')
-  assert.equal((await denied.run({ action: 'create', slug: 'up', date: '2026-12-31' })).reason, 'write-denied')
-  assert.ok(denied.host.approvalReasons[0]?.includes(join(outer, 'tasks')) && !existsSync(join(outer, 'tasks')))
-  const allowed = open(below, 'allowed-once')
-  assert.equal((await allowed.run({ action: 'create', slug: 'up', date: '2026-12-31' })).workspace, outer)
-
-  const render = allowed.host.sections[0]!.text as (context: AssembleContext) => string
-  assert.ok(render({ session: { header: { origin: 'user', cwd: below } } } as AssembleContext).includes(`${outer}/tasks/`))
-  for (const target of [{ sessionId: 'session-1' }, { workspaceId: 'registered' }]) {
-    const page = await post(allowed.host.routes[0]!, { action: 'list', ...target })
-    assert.deepEqual([page.json.rootDir, page.json.contextPath], [outer, join(outer, 'tasks')])
-    assert.deepEqual((page.json.records as { name: string }[]).map(row => row.name), ['2026-12-31-up'])
-    assert.equal((await post(allowed.host.routes[0]!, { action: 'list', ...target, workspace: nested })).status, 400)
+  // Unequipped directory: empty prompt, tool hidden for scoped agent, unscoped lookup still returns tool.
+  const off = open(plain)
+  assert.equal(off.render({ session: { header: { origin: 'user', cwd: plain } } } as AssembleContext), '')
+  assert.equal(off.registry.get(TOOL_NAME, off.host.agent), undefined)
+  assert.deepEqual(off.registry.getAll(off.host.agent), [])
+  assert.equal(off.registry.get(TOOL_NAME), off.tool)
+  assert.deepEqual(off.registry.getAll(), [off.tool])
+  assert.equal((await off.tool.execute({ action: 'list' }, makeExec(off.host.agent)) as Record<string, unknown>).reason, 'not-found')
+  assert.equal(existsSync(join(plain, 'tasks')), false)
+  for (const [action, extra] of [
+    ['handoff', { task: 'demo' }],
+    ['preview', { task: 'tasks/2026-12-31-demo' }],
+    ['establish', { task: '2026-12-31-demo' }],
+    ['archive', { task: '2026-12-31-demo' }],
+    ['restore', { task: '2026-12-31-demo' }],
+  ] as const) {
+    const res = await post(off.host.routes[0]!, { action, workspaceId: 'registered', ...extra })
+    assert.equal(res.status, 404, action)
+    assert.equal(res.json.reason, 'not-found', action)
   }
+  const emptyList = await post(off.host.routes[0]!, { action: 'list', workspaceId: 'registered' })
+  assert.equal(emptyList.status, 200)
+  assert.deepEqual([emptyList.json.enabled, emptyList.json.records], [false, []])
+  assert.equal(existsSync(join(plain, 'tasks')), false)
+
+  // Enabled directory exposes tool without workspace and rejects workspace argument.
+  const top = open(outer)
+  assert.equal('workspace' in (top.tool.parameters.properties as Record<string, unknown>), false)
+  assert.equal(top.registry.get(TOOL_NAME, top.host.agent), top.tool)
+  const rejectedWs = await top.tool.execute({ action: 'list', workspace: nested }, makeExec(top.host.agent)) as Record<string, unknown>
+  assert.equal(rejectedWs.ok, false)
+  assert.equal(rejectedWs.reason, 'invalid-input')
+  assert.equal((await top.tool.execute({ action: 'create', slug: 'root-rec', date: '2026-12-31' }, makeExec(top.host.agent)) as Record<string, unknown>).workspace, outer)
+
+  // Shifting workingDirectory to a subfolder or nested .fbcc project does not move FBCC away from session.header.cwd.
+  const shifted = open(outer, nested)
+  assert.equal(shifted.registry.get(TOOL_NAME, shifted.host.agent), shifted.tool)
+  assert.ok(shifted.render({ session: { header: { origin: 'user', cwd: outer } } } as AssembleContext).includes('tasks/'))
+  const shiftedTool = await shifted.tool.execute({ action: 'list' }, makeExec(shifted.host.agent)) as Record<string, unknown>
+  assert.equal(shiftedTool.workspace, outer)
+  const shiftedRoute = await post(shifted.host.routes[0]!, { action: 'list', sessionId: 'session-1' })
+  assert.equal(shiftedRoute.status, 200)
+  assert.equal(shiftedRoute.json.rootDir, outer)
+  assert.equal((shiftedRoute.json.effective as { contextDir: string }).contextDir, 'tasks')
+
+  // Session started inside an unequipped subfolder does not inherit outer .fbcc/.
+  const sub = open(plain, outer)
+  assert.equal(sub.registry.get(TOOL_NAME, sub.host.agent), undefined)
+  assert.equal(sub.render({ session: { header: { origin: 'user', cwd: plain } } } as AssembleContext), '')
+  const subRoute = await post(sub.host.routes[0]!, { action: 'list', sessionId: 'session-1' })
+  assert.deepEqual([subRoute.status, subRoute.json.enabled, subRoute.json.rootDir], [200, false, plain])
 })
 
 test('the tool returns exactly what the shared service returns, and settings follow the rules of init', async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-parity-')))
   t.after(() => rmSync(base, { recursive: true, force: true }))
-  const roots = { tool: join(base, 'tool'), service: join(base, 'service') }
+  const roots = { tool: join(base, 'tool'), service: join(base, 'service'), plain: join(base, 'plain') }
   for (const root of Object.values(roots)) mkdirSync(root)
-  const host = createMockHost({ sessionCwd: roots.tool, workspaces: { registered: roots.tool } })
+  for (const root of [roots.tool, roots.service]) {
+    mkdirSync(join(root, '.fbcc'))
+    writeFileSync(join(root, '.fbcc', 'config.json'), '{}\n', 'utf8')
+  }
+  const host = createMockHost({ sessionCwd: roots.tool, workspaces: { registered: roots.tool, plain: roots.plain } })
   apply(host.ctx, {})
   t.after(host.dispose)
   const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
@@ -436,13 +475,12 @@ test('the tool returns exactly what the shared service returns, and settings fol
     assert.deepEqual(relative(await tool.execute(args, makeExec(host.agent)), roots.tool), relative(expected, roots.service), args.action)
   }
 
-  const uninit = await post(host.routes[0]!, { action: 'workspace-config-set', workspaceId: 'registered', patch: { archiveRootDir: 'old' } })
+  const uninit = await post(host.routes[0]!, { action: 'workspace-config-set', workspaceId: 'plain', patch: { archiveRootDir: 'old' } })
   assert.deepEqual([uninit.status, uninit.json.reason], [404, 'not-found'])
-  assert.ok(!existsSync(join(roots.tool, '.fbcc')))
-  const enabled = await post(host.routes[0]!, { action: 'workspace-enable', workspaceId: 'registered' })
+  assert.ok(!existsSync(join(roots.plain, '.fbcc')))
+  const enabled = await post(host.routes[0]!, { action: 'workspace-enable', workspaceId: 'plain' })
   assert.equal(enabled.status, 200)
   assert.equal(enabled.json.enabled, true)
-  assert.equal(enabled.json.inherited, false)
   const moved = await post(host.routes[0]!, { action: 'workspace-config-set', workspaceId: 'registered', patch: { archiveRootDir: 'old' } })
   assert.deepEqual([moved.status, moved.json.reason], [409, 'already-exists'])
   assert.match(String(moved.json.message), /Move archive\/tasks\/ \(1 archived\) to old\/tasks\//)
@@ -494,7 +532,7 @@ test('records owner route calls wd.ensure, upgrades bare dir paths to folder tar
     const route = host.routes.find(item => item.path === RECORDS_API_PATH)!
 
     const listRes = await post(route, { action: 'list', sessionId: 'session-1' })
-    assert.ok(listRes.status === 200 && (listRes.json.records as unknown[]).length === 1 && listRes.json.archiveDir === 'archive/records' && host.getEnsureCalls() === 1)
+    assert.ok(listRes.status === 200 && (listRes.json.records as unknown[]).length === 1 && listRes.json.archiveDir === 'archive/records' && host.getEnsureCalls() === 0)
 
     // Archive via tool (async path), then list scope=all and handoff archived record via route.
     const tool = host.toolRegistries[0]!.get(TOOL_NAME, host.agent)!
@@ -631,21 +669,18 @@ test('workspace records use the selected environment without resolving an agent,
   t.after(host.dispose)
   const run = (action: string, args = {}) => post(host.routes[0]!, { workspaceId: 'selected', action, ...args })
   const task = 'notes/2026-12-28-demo'
-  const records = createContextContinuationService({ rootDir: root, contextDir: 'notes' })
-  await records.executeRecords({ action: 'create', slug: 'demo', date: '2026-12-28', body: '# Demo' })
   const enabled = await run('workspace-enable')
   assert.equal(enabled.status, 200)
   const changed = await run('workspace-config-set', { patch: { contextDir: 'notes', archiveRootDir: 'past' } })
   assert.equal(changed.json.rootDir, realpathSync(root))
+  const records = createContextContinuationService({ rootDir: root })
+  await records.executeRecords({ action: 'create', slug: 'demo', date: '2026-12-28', body: '# Demo' })
   const config = await run('workspace-config-get')
   const listed = await run('list', { scope: 'all', includeDeadbeef: true })
   assert.equal(config.json.rootDir, changed.json.rootDir)
-  assert.equal(config.json.localRootDir, realpathSync(root))
   assert.equal(config.json.enabled, true)
-  assert.equal(config.json.inherited, false)
   assert.equal(listed.json.rootDir, changed.json.rootDir)
   assert.equal(listed.json.enabled, true)
-  assert.equal(listed.json.inherited, false)
   assert.deepEqual(listed.json.effective, config.json.effective)
   assert.deepEqual((listed.json.records as { taskDir: string }[]).map(row => row.taskDir), [task])
   const preview = await run('preview', { task })
@@ -690,6 +725,8 @@ test('records reject ambiguous scopes, cross-scope options and paths outside the
   assert.equal((await post(route, { action: 'list', sessionId })).json.reason, 'non-local-host')
   assert.equal((await post(route, { action: 'preview', sessionId, task })).json.reason, 'non-local-host')
   assert.equal((await post(route, { action: 'list', workspaceId: 'unknown' })).json.reason, 'not-found')
+  mkdirSync(join(selected, '.fbcc'), { recursive: true })
+  writeFileSync(join(selected, '.fbcc', 'config.json'), '{}\n', 'utf8')
   assert.equal((await post(route, { action: 'preview', workspaceId, task: `../${task}` })).json.reason, 'outside-context')
   symlinkSync(join(root, 'tasks'), join(selected, 'tasks'), 'dir')
   for (const action of ['list', 'preview', 'handoff', 'archive']) {
@@ -699,6 +736,7 @@ test('records reject ambiguous scopes, cross-scope options and paths outside the
   }
   assert.equal(readFileSync(join(root, task, 'README.md'), 'utf8'), 'private')
   assert.ok(!existsSync(join(selected, 'archive')))
+  rmSync(join(selected, '.fbcc'), { recursive: true, force: true })
   writeFileSync(join(root, 'config.json'), '{}')
   symlinkSync(root, join(selected, '.fbcc'), 'dir')
   const set = await post(route, { action: 'workspace-config-set', workspaceId, patch: { contextDir: 'new' } })
@@ -709,6 +747,8 @@ test('records reject ambiguous scopes, cross-scope options and paths outside the
 test('workspace previews read bounded UTF-8 only from regular record READMEs, including discards', async t => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-preview-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, '.fbcc'), { recursive: true })
+  writeFileSync(join(root, '.fbcc', 'config.json'), '{}\n', 'utf8')
   const host = createMockHost({ workspaces: { selected: root } })
   apply(host.ctx, {})
   t.after(host.dispose)
@@ -752,6 +792,8 @@ test('workspace previews read bounded UTF-8 only from regular record READMEs, in
 test('read-only route fast-paths sessions.get + workingDirectory.get, returns counts, and supports establish', async t => {
   const root = mkdtempSync(join(tmpdir(), 'fbcc-fastpath-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, '.fbcc'), { recursive: true })
+  writeFileSync(join(root, '.fbcc', 'config.json'), '{}\n', 'utf8')
   const records = createContextContinuationService({ rootDir: root })
   await records.executeRecords({ action: 'create', slug: 'stub', date: '2026-12-29', title: 'Stub', placeholder: true })
 
@@ -807,8 +849,8 @@ test('read-only route fast-paths sessions.get + workingDirectory.get, returns co
 
   const handoff = await post(route, { action: 'handoff', sessionId: 'session-fast', task: '2026-12-29-stub' })
   assert.equal(handoff.status, 200)
-  assert.equal(resolveCalls, 1)
-  assert.equal(ensureCalls, 1)
+  assert.equal(resolveCalls, 0)
+  assert.equal(ensureCalls, 0)
 })
 
 test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, and route writes', async () => {
@@ -864,17 +906,24 @@ test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, 
     assert.equal('workspaceOpening' in handoff.json, false)
 
     // Built-in opening follows the client-supplied locale on handoff requests.
-    mkdirSync(join(wsPlain, 'tasks', '2026-12-25-plain'), { recursive: true })
-    writeFileSync(join(wsPlain, 'tasks', '2026-12-25-plain', 'README.md'), '# Plain\n', 'utf8')
-    const plainHost = createMockHost({ sessionCwd: wsPlain, sandboxMode: 'workspace-write' })
-    apply(plainHost.ctx, { placeholderByDefault: false })
-    const plainRoute = plainHost.routes.find(item => item.path === RECORDS_API_PATH)!
-    const zhHandoff = await post(plainRoute, { action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'zh' })
-    const enHandoff = await post(plainRoute, { action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'en' })
-    assert.equal(zhHandoff.status, 200)
-    assert.equal(enHandoff.status, 200)
-    assert.ok(String(zhHandoff.json.openingText).includes('先阅读上述上下文记录'))
-    assert.ok(String(enHandoff.json.openingText).includes('Read the referenced context above'))
+    const wsDefault = mkdtempSync(join(tmpdir(), 'fbcc-host-wscfg-c-'))
+    try {
+      mkdirSync(join(wsDefault, '.fbcc'), { recursive: true })
+      writeFileSync(join(wsDefault, '.fbcc', 'config.json'), '{}\n', 'utf8')
+      mkdirSync(join(wsDefault, 'tasks', '2026-12-25-plain'), { recursive: true })
+      writeFileSync(join(wsDefault, 'tasks', '2026-12-25-plain', 'README.md'), '# Plain\n', 'utf8')
+      const defaultHost = createMockHost({ sessionCwd: wsDefault, sandboxMode: 'workspace-write' })
+      apply(defaultHost.ctx, { placeholderByDefault: false })
+      const defaultRoute = defaultHost.routes.find(item => item.path === RECORDS_API_PATH)!
+      const zhHandoff = await post(defaultRoute, { action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'zh' })
+      const enHandoff = await post(defaultRoute, { action: 'handoff', sessionId: 'session-1', task: 'plain', locale: 'en' })
+      assert.equal(zhHandoff.status, 200)
+      assert.equal(enHandoff.status, 200)
+      assert.ok(String(zhHandoff.json.openingText).includes('先阅读上述上下文记录'))
+      assert.ok(String(enHandoff.json.openingText).includes('Read the referenced context above'))
+    } finally {
+      rmSync(wsDefault, { recursive: true, force: true })
+    }
 
     const getA = await post(route, { action: 'workspace-config-get', workspaceId: 'ws-a' })
     assert.equal(getA.status, 200)
@@ -887,7 +936,6 @@ test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, 
     }
 
     // Changing folders is refused while the old one holds records, and setting config requires enabling first.
-    rmSync(join(wsPlain, 'tasks'), { recursive: true })
     const emittedBefore = host.emitted.length
     assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: 'ws-b', patch: { requireTemplate: true } })).status, 404)
     assert.equal((await post(route, { action: 'workspace-enable', workspaceId: 'ws-b', contained: 'yes' })).status, 400)
@@ -897,7 +945,6 @@ test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, 
     const enabledB = await post(route, { action: 'workspace-enable', workspaceId: 'ws-b' })
     assert.equal(enabledB.status, 200)
     assert.equal(enabledB.json.enabled, true)
-    assert.equal(enabledB.json.inherited, false)
     assert.equal(host.emitted.length, emittedBefore + 1)
     assert.equal(render({ session: { header: { origin: 'user', cwd: wsPlain } } } as AssembleContext), resolvePromptText({ contextDir: 'tasks', placeholderByDefault: false }))
     for (const patch of [
@@ -926,7 +973,6 @@ test('workspace .fbcc/config.json scopes prompt, tool sandbox, handoff opening, 
     const disabledB = await post(route, { action: 'workspace-disable', workspaceId: 'ws-b' })
     assert.equal(disabledB.status, 200)
     assert.equal(disabledB.json.enabled, false)
-    assert.equal(disabledB.json.inherited, false)
     assert.equal(render({ session: { header: { origin: 'user', cwd: wsPlain } } } as AssembleContext), '')
     assert.equal(host.emitted.length, emittedBefore + 4)
 
@@ -948,7 +994,7 @@ test('disposing host scope aborts in-flight records route work via composite sig
   const started = new Promise<void>(resolve => { markStarted = resolve })
   const routes: MockRoute[] = []
   const cleanups: (() => void | Promise<void>)[] = []
-  const session = { id: 'session-1', header: { id: 'session-1', cwd: '/repo', origin: 'user' as const } }
+  const session = { id: 'session-1', header: { id: 'session-1', origin: 'user' as const } }
   const agent = { session }
   const services: Record<string, unknown> = {
     workingDirectory: {
@@ -1005,8 +1051,8 @@ test('disposing host scope aborts in-flight records route work via composite sig
   assert.equal(routes.length, 0)
 })
 
-test('repo boundaries stop ancestor .fbcc/ lookup unless childRepos covers the child repo, and inherited workspaces guard config-set/disable', async t => {
-  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-boundary-')))
+test('child directories and repo folders stay disabled without local .fbcc/config.json and reject childRepos', async t => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'fbcc-host-noinherit-')))
   t.after(() => rmSync(parent, { recursive: true, force: true }))
   const gitChild = join(parent, 'plugins', 'alpha')
   const jjChild = join(parent, 'other', 'beta')
@@ -1016,8 +1062,6 @@ test('repo boundaries stop ancestor .fbcc/ lookup unless childRepos covers the c
     contextDir: 'records',
     opening: { mode: 'custom', template: 'Resume {{dir}}/' },
   }), 'utf8')
-  mkdirSync(join(parent, 'records', '2026-12-31-root'), { recursive: true })
-  writeFileSync(join(parent, 'records', '2026-12-31-root', 'README.md'), '# Root\n', 'utf8')
   mkdirSync(join(gitChild, '.git'), { recursive: true })
   mkdirSync(join(jjChild, '.jj'), { recursive: true })
   mkdirSync(subFolder, { recursive: true })
@@ -1036,44 +1080,14 @@ test('repo boundaries stop ancestor .fbcc/ lookup unless childRepos covers the c
   const route = host.routes[0]!
   const render = host.sections[0]!.text as (context: AssembleContext) => string
 
-  // Uncovered .git and .jj child repos stop lookup and do not inherit parent's .fbcc/.
-  for (const [id, dir] of [['gitChild', gitChild], ['jjChild', jjChild]] as const) {
+  for (const [id, dir] of [['sub', subFolder], ['gitChild', gitChild], ['jjChild', jjChild]] as const) {
     assert.equal(render({ session: { header: { origin: 'user', cwd: dir } } } as AssembleContext), '')
     const cfg = await post(route, { action: 'workspace-config-get', workspaceId: id })
     assert.equal(cfg.status, 200)
     assert.equal(cfg.json.enabled, false)
-    assert.equal(cfg.json.inherited, false)
     assert.equal(cfg.json.rootDir, dir)
-    assert.equal(cfg.json.localRootDir, dir)
+    assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: id, patch: { requireTemplate: true } })).status, 404)
   }
 
-  // Plain subfolder inherits parent, and guards workspace-config-set and workspace-disable.
-  const subCfg = await post(route, { action: 'workspace-config-get', workspaceId: 'sub' })
-  assert.equal(subCfg.status, 200)
-  assert.equal(subCfg.json.enabled, true)
-  assert.equal(subCfg.json.inherited, true)
-  assert.equal(subCfg.json.rootDir, parent)
-  assert.equal(subCfg.json.localRootDir, subFolder)
-  assert.equal(subCfg.json.contextPath, join(parent, 'records'))
-  assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: 'sub', patch: { requireTemplate: true } })).status, 400)
-  assert.equal((await post(route, { action: 'workspace-disable', workspaceId: 'sub' })).status, 400)
-
-  // Subfolder session handoff expands {{dir}} in custom opening to absolute contextPath while keeping contextDir relative.
-  const handoff = await post(route, { action: 'handoff', sessionId: 'session-1', task: 'root' })
-  assert.equal(handoff.status, 200)
-  assert.equal(handoff.json.contextDir, 'records')
-  assert.equal(handoff.json.openingText, `Resume ${join(parent, 'records')}/`)
-
-  // Enabling childRepos for 'plugins' covers gitChild (.git) while leaving jjChild (.jj) isolated.
-  const covered = await post(route, { action: 'workspace-config-set', workspaceId: 'parent', patch: { childRepos: ['plugins'] } })
-  assert.equal(covered.status, 200)
-  const gitAfter = await post(route, { action: 'workspace-config-get', workspaceId: 'gitChild' })
-  assert.equal(gitAfter.json.enabled, true)
-  assert.equal(gitAfter.json.inherited, true)
-  assert.equal(gitAfter.json.rootDir, parent)
-  assert.equal(gitAfter.json.localRootDir, gitChild)
-  assert.ok(render({ session: { header: { origin: 'user', cwd: gitChild } } } as AssembleContext).includes(join(parent, 'records')))
-  const jjAfter = await post(route, { action: 'workspace-config-get', workspaceId: 'jjChild' })
-  assert.equal(jjAfter.json.enabled, false)
-  assert.equal(jjAfter.json.inherited, false)
+  assert.equal((await post(route, { action: 'workspace-config-set', workspaceId: 'parent', patch: { childRepos: ['plugins'] } })).status, 400)
 })

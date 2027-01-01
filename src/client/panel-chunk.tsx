@@ -885,7 +885,6 @@ export interface Listing {
   contextDir: string
   archiveRootDir: string
   enabled: boolean
-  inherited: boolean
   counts: RecordCounts
   active?: readonly RecordRow[]
   archived?: readonly RecordRow[]
@@ -897,7 +896,7 @@ interface RecordsProps {
   reading: ReturnType<typeof createRecordsReading>
   config: WorkspaceConfigClient
   toast: FbccToastStore
-  rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, contextPath: unknown): void
+  rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, enabled: boolean, contextDir: unknown): void
   getSessionContextDir?: (sessionId: SessionId) => string
   ensureSessionConfig?: (sessionId: SessionId) => void
   getActiveWarningThreshold: () => number
@@ -1807,7 +1806,7 @@ function SessionRecords(props: RecordsProps) {
   const sessionContextDir = useSyncExternalStore(
     props.subscribeConfig,
     () => (sharesWorkspaceRoot && workspace != null)
-      ? (props.config.contextPath(workspace.workspaceId) ?? DEFAULT_CONTEXT_DIR)
+      ? (props.config.contextDir(workspace.workspaceId) ?? DEFAULT_CONTEXT_DIR)
       : (props.getSessionContextDir?.(sessionId) ?? DEFAULT_CONTEXT_DIR),
   )
   const citedKey = useChat(snapshot => extractSessionCitedKey(snapshot, sessionContextDir, cwd))
@@ -1933,7 +1932,7 @@ function RecordsList({
       }
       const { contextDir, archiveRootDir } = effective
       const actualKey = recordsKey(rootDir, { contextDir, archiveRootDir })
-      if (sessionId && !sharesRoot) rememberSessionConfig(sessionId, cwd, data.contextPath)
+      if (sessionId && !sharesRoot) rememberSessionConfig(sessionId, cwd, data.enabled === true, contextDir)
       if (workspaceId && sharesRoot && actualKey !== config.recordsKey(workspaceId)) {
         void config.load(workspaceId, { fresh: true }).catch(() => undefined)
       }
@@ -1951,7 +1950,6 @@ function RecordsList({
           contextDir,
           archiveRootDir,
           enabled: data.enabled === true,
-          inherited: data.inherited === true,
           counts,
           active: targetScope === 'active' ? loadedRows : (clearOther || !sameKey ? undefined : prev.active),
           archived: targetScope === 'archived' ? loadedRows : (clearOther || !sameKey ? undefined : prev.archived),

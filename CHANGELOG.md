@@ -2,29 +2,18 @@
 
 ## Unreleased
 
-- Require explicit `.fbcc/config.json` opt-in for system-prompt injection;
-  uninitialized workspaces receive an empty prompt and show an inline **Enable in this workspace** notice
-  in the records panel.
-- Add `workspace-enable` and `workspace-disable` route actions, guard `workspace-config-set` and `workspace-disable`
-  to locally enabled workspaces (refusing uninitialized or inherited workspaces), and return `enabled`,
-  `inherited`, `rootDir`, `localRootDir`, `contextPath`, and `effective` metadata on config and list responses.
-- Update the workspace context menu to four states (Off, Inherited, Local, Error keeping **Manage records**
-  and the host error message), sync cached sibling/child workspaces after enable/disable/update,
-  and surface actionable host errors on menu mutations and handoff verification failures.
-- Fetch `session-config-get` in `SessionRecords` whenever a session's `cwd` differs from its workspace root
-  so `data-current="true"` pins citations against the effective `contextPath`.
-- Follow the shared package `.git`/`.jj` boundary, `$HOME` ceiling, and `childRepos` opt-in rules,
-  and expand `{{dir}}` in custom `opening` templates to the absolute `contextPath` for subfolder handoffs.
-- Read workspace settings from `.fbcc/config.json`.
-  Move an existing `.dsh/context-continuation.json` there; the old path is no longer read.
-- Resetting a workspace to the global defaults keeps the file as `{}`.
-- Let `context_records` work in another project through `workspace`, any path in it, and report the workspace used.
-- Use the nearest `.fbcc/` at or above the session folder in the tool, system prompt, record pages and workspace menu.
-  Writing above the session folder asks for approval when the sandbox requires it.
-- Report a `.fbcc/` folder without `config.json` and how to restore it, instead of showing no records.
-- Report an invalid `config.json` with the reason, instead of ignoring it, and never overwrite it.
-- Refuse a folder change or reset in the workspace menu while the old folders still hold records,
-  as `fbcc init` does, instead of hiding them.
+- Anchor sessions strictly to their start directory (`session.header.cwd` / `row.cwd`)
+  and require `.fbcc/config.json` directly there: remove upward lookup, repo boundary checks, `childRepos`,
+  `workspace` on the DSH `context_records` tool, and `inherited` / `localRootDir` / `contextPath` state
+  and sibling cache sync.
+- Hide `context_records` from scoped sessions whose start directory lacks `.fbcc/`,
+  suppress the reply **Continue from context** button when a workspace/session snapshot has `enabled: false`,
+  and return an empty list on UI `list` so unequipped panels keep their one-click enable notice.
+- Add `workspace-enable` and `workspace-disable` route actions and simplify the workspace context menu
+  to three states (Off, Enabled, Error keeping **Manage records** and the host error message).
+- Read workspace settings from `.fbcc/config.json`; resetting a workspace keeps `{}`.
+- Report a `.fbcc/` folder without `config.json` or an invalid `config.json` instead of falling back or overwriting it,
+  and refuse folder changes or resets while the old folders hold records.
 - Name failures as the other hosts do: `invalid-input` and `write-denied` replace `invalid-arguments`
   and `sandbox-denied`.
 

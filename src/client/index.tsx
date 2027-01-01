@@ -159,6 +159,7 @@ function formatTooltipTargets(targets: readonly MatchedContextTarget[]): string 
 interface ActionInjected {
   readonly configStore: {
     readonly subscribe: (listener: () => void) => () => void
+    readonly isEnabled: (workspaceId: WorkspaceId | undefined, sessionId: SessionId) => boolean | undefined
     readonly contextDir: (workspaceId: WorkspaceId | undefined, sessionId: SessionId) => string
     readonly ensureSessionConfig: (sessionId: SessionId) => void
   }
@@ -271,6 +272,7 @@ function ContextContinueAction(props: ActionProps): ReactNode {
   useEffect(() => {
     if (eligibleStandalone) configStore.ensureSessionConfig(sessionId)
   }, [eligibleStandalone, configStore, sessionId, cwd])
+  const enabled = useSyncExternalStore(configStore.subscribe, () => configStore.isEnabled(configId, sessionId))
   const contextDir = useSyncExternalStore(configStore.subscribe, () => configStore.contextDir(configId, sessionId))
   const archived = useWorkspaces(state => state.archivedSessionIds.includes(sessionId))
   const canArchive = useAccess('workspace/archiveSession') && !archived
@@ -282,6 +284,7 @@ function ContextContinueAction(props: ActionProps): ReactNode {
 
   if (subagent !== null) return null
   if (remoteHost !== undefined && remoteHost !== null) return null
+  if (enabled === false) return null
   if (targets.length === 0) return null
 
   const button = (
@@ -336,8 +339,8 @@ export function apply(owner: Context): void {
   })
 
   let configForm: ConfigForm<PluginConfig> | undefined
-  // Reply matching depends only on the record directory. The Host resolves the opening text on click.
-  const sessionConfigCache = new Map<string, { cwd: string | undefined; contextPath: string }>()
+  // Reply matching depends only on enabled state and the record directory. The Host resolves the opening text on click.
+  const sessionConfigCache = new Map<string, { cwd: string | undefined; enabled: boolean; contextDir: string }>()
   const sessionConfigInflight = new Map<string, string | undefined>()
   const configListeners = new Set<() => void>()
 
@@ -381,12 +384,12 @@ export function apply(owner: Context): void {
 
   let lastRefreshAt = 0
   const directory = (id: SessionId) => sessionWorkingDirectory(ctx.sessions.list.getSnapshot(), id)
-  function rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, contextPath: unknown) {
+  function rememberSessionConfig(sessionId: SessionId, cwd: string | undefined, enabled: boolean, contextDir: unknown) {
     if (actionLifetime.signal.aborted || directory(sessionId) !== cwd) return
-    if (typeof contextPath !== 'string') return
+    const normalizedDir = typeof contextDir === 'string' && contextDir.trim() !== '' ? contextDir : DEFAULT_CONTEXT_DIR
     const prev = sessionConfigCache.get(sessionId)
-    if (prev?.contextPath === contextPath && prev.cwd === cwd) return
-    sessionConfigCache.set(sessionId, { cwd, contextPath })
+    if (prev?.enabled === enabled && prev.contextDir === normalizedDir && prev.cwd === cwd) return
+    sessionConfigCache.set(sessionId, { cwd, enabled, contextDir: normalizedDir })
     notifyConfig()
   }
 
@@ -401,8 +404,12 @@ export function apply(owner: Context): void {
       actionLifetime.signal,
       '',
     ).then((data) => {
-      if (data.ok === true && (!sessionConfigCache.has(sessionId) || sessionConfigCache.get(sessionId)?.cwd !== cwd))
-        rememberSessionConfig(sessionId, cwd, data.contextPath)
+      if (data.ok === true && (!sessionConfigCache.has(sessionId) || sessionConfigCache.get(sessionId)?.cwd !== cwd)) {
+        const effectiveDir = typeof data.effective === 'object' && data.effective !== null && 'contextDir' in data.effective
+          ? (data.effective as { contextDir?: unknown }).contextDir
+          : undefined
+        rememberSessionConfig(sessionId, cwd, data.enabled === true, effectiveDir)
+      }
     }).catch(() => undefined).finally(() => {
       if (sessionConfigInflight.get(sessionId) === cwd) sessionConfigInflight.delete(sessionId)
     })
@@ -418,10 +425,15 @@ export function apply(owner: Context): void {
       configListeners.add(listener)
       return () => { configListeners.delete(listener) }
     },
-    contextDir(workspaceId: WorkspaceId | undefined, sessionId: SessionId): string {
-      if (workspaceId !== undefined) return workspaceConfigClient.contextPath(workspaceId) ?? DEFAULT_CONTEXT_DIR
+    isEnabled(workspaceId: WorkspaceId | undefined, sessionId: SessionId): boolean | undefined {
+      if (workspaceId !== undefined) return workspaceConfigClient.snapshot(workspaceId)?.enabled
       const entry = sessionConfigCache.get(sessionId)
-      return entry && entry.cwd === directory(sessionId) ? entry.contextPath : DEFAULT_CONTEXT_DIR
+      return entry && entry.cwd === directory(sessionId) ? entry.enabled : undefined
+    },
+    contextDir(workspaceId: WorkspaceId | undefined, sessionId: SessionId): string {
+      if (workspaceId !== undefined) return workspaceConfigClient.contextDir(workspaceId) ?? DEFAULT_CONTEXT_DIR
+      const entry = sessionConfigCache.get(sessionId)
+      return entry && entry.cwd === directory(sessionId) ? entry.contextDir : DEFAULT_CONTEXT_DIR
     },
     ensureSessionConfig,
   }
