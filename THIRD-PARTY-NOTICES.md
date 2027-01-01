@@ -12,7 +12,7 @@ The published artifacts bundle third-party code from these packages:
 
 ### Included via Workspace Packages
 
-#### `@miorin/dsh-atelier` (`0.1.1`) in `client.js`
+#### `@miorin/dsh-atelier` (`0.1.2`) in `client.js`
 
 The workspace tabs, picker, navigation and shortcut handling originated in `@miorin/dsh-repo-atelier`.
 The MIT license (see `@miorin/dsh-atelier (LICENSE)` below) retains the original contributors' copyright notice.
